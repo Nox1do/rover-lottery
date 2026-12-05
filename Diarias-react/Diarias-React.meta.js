@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Diarias React
 // @namespace    https://github.com/Nox1do/rover-lottery/Diarias-react
-// @version      0.0.2
+// @version      0.0.3
 // @description  Llena los resultados de SALV 11AM y SALV 9PM en Central.
 // @match        https://central.roversport.net/*
 // @connect      tini.algorym.cloud

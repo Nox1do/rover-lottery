@@ -34,7 +34,10 @@ const server = createServer((req, res) => {
   res.end(
     js
       ? fixture
-      : '<!doctype html><html><head></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>',
+      : `<!doctype html><html><head><style>
+          tbody td:first-child { min-width: 13rem; }
+          [data-slot="badge"] { display: inline-flex; margin-top: 2px; font-size: 10px; }
+        </style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
   );
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -105,6 +108,7 @@ async function setup(
     js = apostemos(),
     delay = 350,
     holdApostemos = false,
+    processedAm = false,
   } = {},
 ) {
   const page = await browser.newPage();
@@ -145,18 +149,19 @@ async function setup(
     else if (url.pathname === "/api/loteria/resultadosLoteria2") {
       const { fecha } = JSON.parse(route.request().postData());
       body = await page.evaluate(
-        (date) =>
+        ({ date, processedAm }) =>
           makeFixtureData(date, {
             REAL: {
               nombre: "SALV 11AM",
               abrev: "SALV-11AM",
               segunda: "X",
               tercera: "X",
+              procesado: processedAm,
             },
             "NY-AM": { nombre: "SALV 9PM", abrev: "SALV-9PM" },
             "NY-BP": { nombre: "SALV 3PM", abrev: "SALV-3PM" },
           }),
-        fecha,
+        { date: fecha, processedAm },
       );
     } else throw Error("Solicitud nativa inesperada " + url);
     await route.fulfill({ json: body });
@@ -174,10 +179,63 @@ const button = (page, draw) =>
 const rowInputs = (page, draw) =>
   page.locator(`tr[data-code="SALV-${draw}"] input`);
 
+async function assertInlineButton(page, draw) {
+  const layout = await button(page, draw).evaluate((el) => {
+    const group = el.parentElement;
+    const badge = group.previousElementSibling;
+    const name = badge.previousElementSibling;
+    const buttonBox = el.getBoundingClientRect();
+    const badgeBox = badge.getBoundingClientRect();
+    return {
+      code: badge.textContent.trim(),
+      nativeBadge: badge.dataset.slot === "badge",
+      onRight: buttonBox.left >= badgeBox.right,
+      sameLine:
+        buttonBox.top < badgeBox.bottom && buttonBox.bottom > badgeBox.top,
+      belowName: buttonBox.top >= name.getBoundingClientRect().bottom,
+      insideCell:
+        buttonBox.right <= el.closest("td").getBoundingClientRect().right,
+    };
+  });
+  assert.deepEqual(layout, {
+    code: `SALV-${draw}`,
+    nativeBadge: true,
+    onRight: true,
+    sameLine: true,
+    belowName: true,
+    insideCell: true,
+  });
+}
+
+test("el icono queda al lado del código con estado visible en una columna estrecha", async (t) => {
+  const page = await setup(t, {
+    js: apostemos("2026-10-27T02:58:00Z"),
+    processedAm: true,
+  });
+  await page.addStyleTag({
+    content: `
+      table { table-layout: fixed; width: 760px; }
+      thead th:first-child { width: 200px; }
+      tbody td:first-child { min-width: 0; white-space: normal; overflow: hidden; }
+      td:first-child > .cursor-default { display: block; }
+    `,
+  });
+  await page
+    .locator('tr[data-code="SALV-11AM"] [role="status"]', {
+      hasText: "Procesada",
+    })
+    .waitFor();
+  assert.equal(await button(page, "11AM").isDisabled(), true);
+  await button(page, "9PM").click();
+  await page.getByText("Sin resultado verificado para este sorteo.").waitFor();
+  await assertInlineButton(page, "11AM");
+  await assertInlineButton(page, "9PM");
+});
+
 test("instalación propia, consultas prioritarias y animación por sorteo", async (t) => {
   const page = await setup(t, { holdApostemos: true });
   assert.match(script, /^\/\/ @name +Diarias React$/m);
-  assert.match(script, /^\/\/ @version +0\.0\.2$/m);
+  assert.match(script, /^\/\/ @version +0\.0\.3$/m);
   assert.doesNotMatch(
     script,
     /GM_getValue|mango_react_token|loteriasrovers\.workers\.dev/,
@@ -191,34 +249,8 @@ test("instalación propia, consultas prioritarias y animación por sorteo", asyn
     control.evaluate((el) => getComputedStyle(el, "::before").animationName);
   assert.equal(await button(page, "3PM").count(), 0);
   assert.equal(await am.textContent(), "");
-  for (const [draw, control] of [
-    ["11AM", am],
-    ["9PM", pm],
-  ]) {
-    const layout = await control.evaluate((el) => {
-      const group = el.parentElement;
-      const badge = group.previousElementSibling;
-      if (badge?.dataset.slot !== "badge") return null;
-      const name = badge.previousElementSibling;
-      const buttonBox = el.getBoundingClientRect();
-      const badgeBox = badge.getBoundingClientRect();
-      return {
-        code: badge.textContent.trim(),
-        wrapped: group.parentElement.classList.contains("cursor-default"),
-        onRight: buttonBox.left >= badgeBox.right,
-        sameLine:
-          buttonBox.top < badgeBox.bottom && buttonBox.bottom > badgeBox.top,
-        belowName: buttonBox.top >= name.getBoundingClientRect().bottom,
-      };
-    });
-    assert.deepEqual(layout, {
-      code: `SALV-${draw}`,
-      wrapped: true,
-      onRight: true,
-      sameLine: true,
-      belowName: true,
-    });
-  }
+  await assertInlineButton(page, "11AM");
+  await assertInlineButton(page, "9PM");
   await am.click();
   assert.equal(await am.getAttribute("aria-busy"), "true");
   assert.equal(await animation(am), "diarias-react-spin");

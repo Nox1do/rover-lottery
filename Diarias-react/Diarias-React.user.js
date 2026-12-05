@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Diarias React
 // @namespace    https://github.com/Nox1do/rover-lottery/Diarias-react
-// @version      0.0.2
+// @version      0.0.3
 // @description  Llena los resultados de SALV 11AM y SALV 9PM en Central.
 // @match        https://central.roversport.net/*
 // @connect      tini.algorym.cloud
@@ -1302,6 +1302,7 @@
         let ui = buttons2.get(code);
         if (!badge || normalizeLabel(row.name) !== draw.name) {
           highlight(code);
+          ui?.host?.removeAttribute("data-diarias-react-lottery");
           ui?.container.remove();
           buttons2.delete(code);
           if (!active) feedback.delete(code);
@@ -1318,8 +1319,14 @@
           const status = doc.createElement("span");
           status.setAttribute("role", "status");
           container.append(button, status);
-          ui = { container, button, status };
+          ui = { container, button, status, host: null };
           buttons2.set(code, ui);
+        }
+        const host = badge.parentElement;
+        if (host !== ui.host) {
+          ui.host?.removeAttribute("data-diarias-react-lottery");
+          host.setAttribute("data-diarias-react-lottery", "");
+          ui.host = host;
         }
         if (badge.nextElementSibling !== ui.container) badge.after(ui.container);
         const processing = pending.has(code);
@@ -1334,7 +1341,10 @@
           state = null;
         }
         const message = row.processed ? "Procesada" : state?.message || "";
-        if (ui.status.textContent !== message) ui.status.textContent = message;
+        if (ui.status.textContent !== message) {
+          ui.status.textContent = message;
+          ui.status.title = message;
+        }
         const tone = row.processed ? "" : state?.tone || "";
         if (ui.status.dataset.tone !== tone) ui.status.dataset.tone = tone;
         const fill = state?.fill;
@@ -1347,7 +1357,7 @@
   }
 
   // src/style.css
-  var style_default = 'div:has(> [data-slot="badge"] + .diarias-react) {\n  display: grid;\n  grid-template-columns: max-content minmax(2.05rem, 1fr);\n  align-items: center;\n}\n\ndiv:has(> [data-slot="badge"] + .diarias-react) > .font-medium {\n  grid-column: 1 / -1;\n}\n\n.diarias-react {\n  display: inline-flex;\n  align-items: center;\n  gap: 7px;\n  margin-inline-start: 6px;\n  vertical-align: middle;\n  font-size: 0.69rem;\n}\n\n[data-slot="badge"]:has(+ .diarias-react) {\n  vertical-align: middle;\n}\n\n.diarias-react button {\n  display: inline-grid;\n  flex: none;\n  place-items: center;\n  width: 1.65rem;\n  height: 1.65rem;\n  padding: 0;\n  border: 1px solid #77b5a5;\n  border-radius: 6px;\n  background: #edf7f4;\n  color: #214d41;\n  cursor: pointer;\n}\n\n.diarias-react button::before {\n  content: "\u21BB";\n  display: block;\n  font:\n    600 1rem/1 system-ui,\n    sans-serif;\n}\n\n.diarias-react button:hover:not(:disabled) {\n  background: #d7eee6;\n}\n.diarias-react button:focus-visible {\n  outline: 2px solid #248574;\n  outline-offset: 2px;\n}\n.diarias-react button:disabled {\n  opacity: 0.55;\n  cursor: default;\n}\n.diarias-react button[aria-busy="true"] {\n  cursor: progress;\n}\n.diarias-react button[aria-busy="true"]::before {\n  animation: diarias-react-spin 0.7s linear infinite;\n}\n\n@keyframes diarias-react-spin {\n  to {\n    transform: rotate(1turn);\n  }\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .diarias-react button[aria-busy="true"]::before {\n    animation: none;\n  }\n}\n\n.diarias-react [role="status"] {\n  overflow-wrap: anywhere;\n  white-space: normal;\n}\n.diarias-react [data-tone="success"] {\n  color: var(--diarias-ok, #17634f);\n}\n.diarias-react [data-tone="warning"] {\n  color: var(--diarias-warning, #80571c);\n}\n.dark .diarias-react {\n  --diarias-ok: #91dbc4;\n  --diarias-warning: #f4ce95;\n}\n\ninput[data-diarias-react-green] {\n  background-color: #d4edda !important;\n  border-color: #28a745 !important;\n  color: #14532d !important;\n}\n';
+  var style_default = '[data-diarias-react-lottery] {\n  display: grid !important;\n  grid-template-columns: max-content minmax(1.65rem, 1fr);\n  align-items: center;\n  column-gap: 6px;\n}\n\n[data-diarias-react-lottery] > .font-medium {\n  grid-row: 1;\n  grid-column: 1 / -1;\n}\n\n[data-diarias-react-lottery] > [data-slot="badge"] {\n  grid-area: 2 / 1;\n  margin-block-start: 0;\n}\n\n[data-diarias-react-lottery] > .diarias-react {\n  grid-area: 2 / 2;\n  display: flex;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: 7px;\n  font-size: 0.69rem;\n}\n\n.diarias-react button {\n  display: inline-grid;\n  flex: none;\n  place-items: center;\n  width: 1.65rem;\n  height: 1.65rem;\n  padding: 0;\n  border: 1px solid #77b5a5;\n  border-radius: 6px;\n  background: #edf7f4;\n  color: #214d41;\n  cursor: pointer;\n}\n\n.diarias-react button::before {\n  content: "\u21BB";\n  display: block;\n  font:\n    600 1rem/1 system-ui,\n    sans-serif;\n}\n\n.diarias-react button:hover:not(:disabled) {\n  background: #d7eee6;\n}\n.diarias-react button:focus-visible {\n  outline: 2px solid #248574;\n  outline-offset: 2px;\n}\n.diarias-react button:disabled {\n  opacity: 0.55;\n  cursor: default;\n}\n.diarias-react button[aria-busy="true"] {\n  cursor: progress;\n}\n.diarias-react button[aria-busy="true"]::before {\n  animation: diarias-react-spin 0.7s linear infinite;\n}\n\n@keyframes diarias-react-spin {\n  to {\n    transform: rotate(1turn);\n  }\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .diarias-react button[aria-busy="true"]::before {\n    animation: none;\n  }\n}\n\n.diarias-react [role="status"] {\n  min-inline-size: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.diarias-react [data-tone="success"] {\n  color: var(--diarias-ok, #17634f);\n}\n.diarias-react [data-tone="warning"] {\n  color: var(--diarias-warning, #80571c);\n}\n.dark .diarias-react {\n  --diarias-ok: #91dbc4;\n  --diarias-warning: #f4ce95;\n}\n\ninput[data-diarias-react-green] {\n  background-color: #d4edda !important;\n  border-color: #28a745 !important;\n  color: #14532d !important;\n}\n';
 
   // src/main.js
   var central = createCentralAdapter(document, window, scheduleRender);

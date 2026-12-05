@@ -1,4 +1,4 @@
-# Diarias React 0.0.2
+# Diarias React 0.0.3
 
 Userscript independiente para **Firefox y Tampermonkey**. En Central, carga la fecha de hoy con **Buscar**. Usa el ícono de recarga a la derecha del código de **SALV 11AM** o **SALV 9PM** para llenar **1era**. El botón consulta primero Tini Tiempos y usa Apostemos si hace falta. El ícono gira mientras consulta y la casilla se resalta en verde por dos segundos cuando Central retiene el resultado. La revisión y la publicación se hacen desde Central.
 

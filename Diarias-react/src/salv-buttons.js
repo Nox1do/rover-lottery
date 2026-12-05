@@ -101,6 +101,7 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
       let ui = buttons.get(code);
       if (!badge || normalizeLabel(row.name) !== draw.name) {
         highlight(code);
+        ui?.host?.removeAttribute("data-diarias-react-lottery");
         ui?.container.remove();
         buttons.delete(code);
         if (!active) feedback.delete(code);
@@ -117,8 +118,14 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
         const status = doc.createElement("span");
         status.setAttribute("role", "status");
         container.append(button, status);
-        ui = { container, button, status };
+        ui = { container, button, status, host: null };
         buttons.set(code, ui);
+      }
+      const host = badge.parentElement;
+      if (host !== ui.host) {
+        ui.host?.removeAttribute("data-diarias-react-lottery");
+        host.setAttribute("data-diarias-react-lottery", "");
+        ui.host = host;
       }
       if (badge.nextElementSibling !== ui.container) badge.after(ui.container);
       const processing = pending.has(code);
@@ -137,7 +144,10 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
         state = null;
       }
       const message = row.processed ? "Procesada" : state?.message || "";
-      if (ui.status.textContent !== message) ui.status.textContent = message;
+      if (ui.status.textContent !== message) {
+        ui.status.textContent = message;
+        ui.status.title = message;
+      }
       const tone = row.processed ? "" : state?.tone || "";
       if (ui.status.dataset.tone !== tone) ui.status.dataset.tone = tone;
       const fill = state?.fill;

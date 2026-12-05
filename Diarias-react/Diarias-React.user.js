@@ -1,0 +1,1383 @@
+// ==UserScript==
+// @name         Diarias React
+// @namespace    https://github.com/Nox1do/rover-lottery/Diarias-react
+// @version      0.0.1
+// @description  Llena los resultados de SALV 11AM y SALV 9PM en Central.
+// @match        https://central.roversport.net/*
+// @connect      tini.algorym.cloud
+// @connect      ilottery.loto.sv
+// @grant        GM_xmlhttpRequest
+// @grant        unsafeWindow
+// @sandbox      JavaScript
+// @run-at       document-start
+// @noframes
+// @updateURL    https://raw.githubusercontent.com/Nox1do/rover-lottery/salv-llenar-tini-apostemos/Diarias-react/Diarias-React.meta.js
+// @downloadURL  https://raw.githubusercontent.com/Nox1do/rover-lottery/salv-llenar-tini-apostemos/Diarias-react/Diarias-React.user.js
+// ==/UserScript==
+
+(() => {
+  // ../Mango-react/src/helpers.js
+  var FIELD_NAMES = Object.freeze([
+    "primera",
+    "segunda",
+    "tercera",
+    "pick3",
+    "pick4"
+  ]);
+  var trimCode = (value) => typeof value === "string" ? value.trim() : "";
+  var normalizeLabel = (value) => String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
+  var clean = (value) => /^[-—]+$/.test(String(value ?? "").trim()) ? "" : String(value ?? "").trim().toUpperCase();
+  var fields = (row) => Object.fromEntries(FIELD_NAMES.map((k) => [k, clean(row?.[k])]));
+  var equalFields = (a, b, keys = FIELD_NAMES) => keys.every((k) => clean(a?.[k]) === clean(b?.[k]));
+  var sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  function parseDate(value) {
+    const s = String(value ?? "").trim().toLowerCase();
+    let y, m, d;
+    let a;
+    if (a = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s)) {
+      [, y, m, d] = a;
+    } else if (a = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s)) {
+      [, m, d, y] = a;
+    } else if (a = /^(\d{1,2})\s+(ene|feb|mar|abr|may|jun|jul|ago|sep|sept|oct|nov|dic)\.?\s+(\d{4})$/.exec(
+      s
+    )) {
+      d = a[1];
+      y = a[3];
+      m = [
+        "ene",
+        "feb",
+        "mar",
+        "abr",
+        "may",
+        "jun",
+        "jul",
+        "ago",
+        "sep",
+        "oct",
+        "nov",
+        "dic"
+      ].indexOf(a[2].slice(0, 3)) + 1;
+    } else return null;
+    y = Number(y);
+    m = Number(m);
+    d = Number(d);
+    const date = new Date(Date.UTC(y, m - 1, d));
+    return y >= 2e3 && y <= 2200 && date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d ? `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}` : null;
+  }
+  function todayInZone(now = /* @__PURE__ */ new Date()) {
+    const parts = Object.fromEntries(
+      new Intl.DateTimeFormat("en-US", {
+        timeZone: "America/Santo_Domingo",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+      }).formatToParts(now).map((p) => [p.type, p.value])
+    );
+    return `${parts.year}-${parts.month}-${parts.day}`;
+  }
+  function validExpected(value) {
+    return value && typeof value === "object" && Object.keys(value).length > 0 && Object.entries(value).every(
+      ([k, v]) => FIELD_NAMES.includes(k) && typeof v === "string" && new RegExp(
+        `^[0-9X]{${k === "pick3" ? 3 : k === "pick4" ? 4 : "1,2"}}$`
+      ).test(v)
+    );
+  }
+
+  // ../Mango-react/src/context.js
+  function createContext({ today = todayInZone, now = Date.now } = {}) {
+    let epoch = 0, request = null, candidate = null, confirmed = null, retained = null, message = "Pulsa Buscar para verificar la fecha cargada.";
+    function invalidate(reason) {
+      epoch++;
+      request = null;
+      candidate = null;
+      confirmed = null;
+      retained = null;
+      message = reason;
+    }
+    function begin(meta) {
+      const baseline = confirmed || retained || request?.previous || candidate?.previous;
+      const previous = baseline?.date === meta.date && baseline?.server === meta.server && baseline?.serverId === meta.serverId ? baseline : null;
+      retained = null;
+      epoch++;
+      confirmed = null;
+      candidate = null;
+      request = { ...meta, id: epoch, previous };
+      message = "Central est\xE1 cargando resultados\u2026";
+      return epoch;
+    }
+    function finish(id, data) {
+      if (!request || request.id !== id) return;
+      const date = parseDate(data?.fecha), map = /* @__PURE__ */ new Map();
+      if (date !== request.date || !Array.isArray(data.filas)) {
+        invalidate("Respuesta de Central no corresponde a la fecha solicitada.");
+        return;
+      }
+      const invalidRows = /* @__PURE__ */ new Map();
+      for (const row of data.filas) {
+        const code = trimCode(row?.abrev);
+        if (!code) continue;
+        if (map.has(code) || invalidRows.has(code)) {
+          map.delete(code);
+          invalidRows.set(code, "codigo_duplicado");
+          continue;
+        }
+        if (![true, false, 0, 1].includes(row.procesado)) {
+          invalidRows.set(code, "proc_desconocido");
+          continue;
+        }
+        map.set(code, {
+          ...fields(row),
+          abrev: code,
+          nombre: String(row.nombre ?? ""),
+          procesado: row.procesado === true || row.procesado === 1
+        });
+      }
+      candidate = {
+        ...request,
+        date,
+        persisted: map,
+        invalidRows,
+        readyAt: now() + 100
+      };
+      request = null;
+      message = "Respuesta recibida; verificando la tabla de Central\u2026";
+    }
+    function fail(id) {
+      if (request?.id === id) {
+        const previous = request.previous;
+        invalidate("Fall\xF3 la carga de Central. Pulsa Buscar nuevamente.");
+        retained = previous;
+      }
+    }
+    function prepareSearch(view, reason = "Esperando la respuesta de Buscar.") {
+      sync(view);
+      const previous = confirmed || retained || request?.previous || candidate?.previous;
+      invalidate(reason);
+      retained = previous;
+    }
+    function sync(view) {
+      const current = confirmed || candidate || request || retained;
+      if (!view.active || view.readOnly || view.server !== "PRINCIPAL" || view.selectedDate !== today()) {
+        if (current)
+          invalidate(
+            "Solo PRINCIPAL y fecha de hoy; requiere permiso de escritura."
+          );
+        return;
+      }
+      if (current && (current.date !== view.selectedDate || current.server !== view.server)) {
+        invalidate("Cambi\xF3 la fecha o el servidor. Pulsa Buscar.");
+        return;
+      }
+      if (confirmed && view.tableReady === false && !view.busy) {
+        invalidate("La estructura de Central no es verificable. Pulsa Buscar.");
+        return;
+      }
+      if (candidate && view.tableReady !== false && !view.busy && !view.dialog && now() >= candidate.readyAt && view.rows?.length) {
+        const rows = view.rows;
+        const counts = /* @__PURE__ */ new Map();
+        for (const row of rows)
+          counts.set(row.code, (counts.get(row.code) || 0) + 1);
+        const verifiedRows = /* @__PURE__ */ new Map(), incidences = [];
+        for (const row of rows) {
+          const stored = candidate.persisted.get(row.code);
+          let motivo = candidate.invalidRows.get(row.code) || (counts.get(row.code) !== 1 ? "codigo_duplicado" : !stored ? "codigo_no_encontrado" : stored.procesado !== row.processed ? "proc_distinto" : null);
+          const old = candidate.previous?.verifiedRows.get(row.code);
+          const previousKeys = old?.keys || [];
+          const knownDirty = row.dirty && old && equalFields(old.fields, stored, previousKeys);
+          const different = FIELD_NAMES.filter(
+            (key) => !equalFields(stored, row.fields, [key])
+          );
+          if (!motivo && different.length && !knownDirty)
+            motivo = "campos_distintos";
+          if (motivo)
+            incidences.push({ codigo: row.code, motivo, campos: different });
+          else
+            verifiedRows.set(row.code, {
+              epoch,
+              date: candidate.date,
+              server: candidate.server,
+              serverId: candidate.serverId,
+              keys: different.length ? [...previousKeys] : [...FIELD_NAMES],
+              fields: fields(stored),
+              procesado: stored.procesado
+            });
+        }
+        confirmed = {
+          epoch,
+          date: candidate.date,
+          server: candidate.server,
+          serverId: candidate.serverId,
+          persisted: candidate.persisted,
+          invalidRows: candidate.invalidRows,
+          verifiedRows,
+          previousVerified: candidate.previous?.verifiedRows || /* @__PURE__ */ new Map(),
+          incidences,
+          incidenceTotal: incidences.length
+        };
+        candidate = null;
+        message = "Fecha y servidor verificados; comprobaci\xF3n por loter\xEDa.";
+      }
+    }
+    function snapshot(view) {
+      sync(view);
+      if (!confirmed || view.busy || view.dialog) return null;
+      return confirmed;
+    }
+    function assert(snap, view) {
+      const cur = snapshot(view);
+      if (!snap || !cur || cur.epoch !== snap.epoch || cur.date !== snap.date || cur.server !== snap.server)
+        throw new Error("context_changed");
+      return cur;
+    }
+    function recordProof(code, proof, snap) {
+      if (!confirmed || snap !== confirmed || proof?.epoch !== epoch || proof.date !== snap.date || proof.server !== snap.server || proof.serverId !== snap.serverId)
+        throw Error("context_changed");
+      const stored = snap.persisted.get(code);
+      if (!stored || snap.invalidRows.has(code) || !proof.keys?.length || proof.keys.some((key) => !FIELD_NAMES.includes(key)) || proof.procesado !== stored.procesado || !equalFields(proof.fields, stored, proof.keys))
+        throw Error("invalid_row_proof");
+      const old = snap.verifiedRows.get(code);
+      snap.verifiedRows.set(code, {
+        ...proof,
+        fields: fields(stored),
+        keys: [.../* @__PURE__ */ new Set([...old?.keys || [], ...proof.keys])]
+      });
+    }
+    return {
+      begin,
+      prepareSearch,
+      finish,
+      fail,
+      sync,
+      snapshot,
+      assert,
+      invalidate,
+      recordProof,
+      get message() {
+        return message;
+      },
+      get epoch() {
+        return epoch;
+      }
+    };
+  }
+
+  // ../Mango-react/src/dependencies.js
+  var copies = {
+    "1ra": "primera",
+    "2da": "segunda",
+    "3ra": "tercera",
+    p3: "pick3",
+    p4: "pick4"
+  };
+  function projectRule(rule, source) {
+    const projected = {};
+    for (const key of FIELD_NAMES) {
+      const token = rule[key] ?? "";
+      if (token === "") continue;
+      if (token === "X") {
+        projected[key] = "X";
+        continue;
+      }
+      if (Object.hasOwn(copies, token)) {
+        projected[key] = clean(source[copies[token]]);
+        continue;
+      }
+      if (typeof token !== "string") return null;
+      const match = /^p([34]):([1-4])-([1-4])$/.exec(token);
+      if (!match) return null;
+      const size = Number(match[1]), start2 = Number(match[2]), end = Number(match[3]);
+      if (start2 > end || end > size) return null;
+      const value = clean(source[size === 3 ? "pick3" : "pick4"]);
+      projected[key] = value.length === size && /^\d+$/.test(value) ? value.slice(start2 - 1, end) : "";
+    }
+    return projected;
+  }
+
+  // ../Mango-react/src/row-context.js
+  function checkRow({
+    snap,
+    code,
+    keys,
+    visible,
+    previousProof,
+    localEvidence,
+    purpose
+  }) {
+    const fail = (motivo, campos = []) => ({
+      ok: false,
+      motivo,
+      codigo: code,
+      campos,
+      proposito: purpose
+    });
+    if (snap.invalidRows?.has(code)) return fail(snap.invalidRows.get(code));
+    const stored = snap.persisted.get(code);
+    if (!stored) return fail("fila_no_verificada");
+    if (!visible || visible.code !== code) return fail("fila_no_visible");
+    if (typeof visible.processed !== "boolean" || stored.procesado !== visible.processed)
+      return fail("proc_distinto");
+    if (!keys.length || keys.some((key) => !FIELD_NAMES.includes(key)))
+      return fail("sin_campos_administrados");
+    if (localEvidence === "manual" && ["fill", "dependency"].includes(purpose))
+      return fail("edicion_local");
+    const different = keys.filter(
+      (key) => !equalFields(stored, visible.fields, [key])
+    );
+    const knownLocal = localEvidence && previousProof && previousProof.date === snap.date && previousProof.server === snap.server && previousProof.serverId === snap.serverId && different.every((key) => previousProof.keys.includes(key)) && equalFields(previousProof.fields, stored, different);
+    if (different.length && !knownLocal)
+      return fail("campos_distintos", different);
+    return {
+      ok: true,
+      stored,
+      visible,
+      proof: {
+        epoch: snap.epoch,
+        date: snap.date,
+        server: snap.server,
+        serverId: snap.serverId,
+        keys: [...keys],
+        fields: fields(stored),
+        procesado: stored.procesado
+      }
+    };
+  }
+
+  // ../Mango-react/src/polling.js
+  var clock = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "America/Santo_Domingo",
+    hourCycle: "h23",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit"
+  });
+  function isNearDraw(value, now = Date.now()) {
+    const match = /^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?$/i.exec(
+      String(value ?? "").trim()
+    );
+    if (!match) return false;
+    let hour = Number(match[1]);
+    const minute = Number(match[2]), second = Number(match[3] || 0), ampm = match[4]?.toUpperCase();
+    if (minute > 59 || second > 59 || (ampm ? hour < 1 || hour > 12 : hour > 23))
+      return false;
+    if (ampm) hour = hour % 12 + (ampm === "PM" ? 12 : 0);
+    const parts = Object.fromEntries(
+      clock.formatToParts(new Date(now)).map((p) => [p.type, p.value])
+    );
+    const elapsed = Number(parts.hour) * 3600 + Number(parts.minute) * 60 + Number(parts.second) - (hour * 3600 + minute * 60 + second);
+    return elapsed >= -180 && elapsed <= 300;
+  }
+
+  // ../Mango-react/src/central.js
+  var HEADERS = {
+    primera: "1ERA",
+    segunda: "2DA",
+    tercera: "3RA",
+    pick3: "PICK 3",
+    pick4: "PICK 4"
+  };
+  var label = (el) => normalizeLabel(el?.textContent);
+  function createCentralAdapter(doc, win, onChange = () => {
+  }) {
+    const context = createContext();
+    let cache = null, activity = 0, lastRefresh = Date.now(), publishedBusy = 0, suspendedEpoch = null;
+    const suspended = /* @__PURE__ */ new Set();
+    function rowSuspended(code, snap) {
+      if (suspendedEpoch !== snap.epoch) {
+        suspended.clear();
+        suspendedEpoch = snap.epoch;
+      }
+      return suspended.has(code);
+    }
+    const ownEvents = /* @__PURE__ */ new WeakSet(), sessionWrites = /* @__PURE__ */ new Map(), dependentWrites = /* @__PURE__ */ new Map(), touched = /* @__PURE__ */ new Set(), nativeRequests = /* @__PURE__ */ new Map(), rulesByServer = /* @__PURE__ */ new Map(), revisionByDate = /* @__PURE__ */ new Map();
+    const touchKey = (code, view2) => `${view2.server}|${view2.selectedDate}|${code}`;
+    function active() {
+      const q = new URLSearchParams(win.location.search);
+      return win.location.pathname.replace(/\/$/, "") === "/loteria/resultados/ver" && !["horarios", "dependientes"].includes(q.get("vista")) && q.get("horarios") !== "1";
+    }
+    function table() {
+      if (cache?.el.isConnected) return cache;
+      const matches = [...doc.querySelectorAll("#root table")].filter((t) => !t.closest('[role="dialog"]')).map((el) => ({
+        el,
+        headers: [...el.querySelectorAll("thead th")].map(label)
+      })).filter(
+        (t) => ["LOTERIA", "PROC", ...Object.values(HEADERS)].every(
+          (h) => t.headers.filter((x) => x === h).length === 1
+        )
+      );
+      if (matches.length !== 1) return null;
+      cache = { ...matches[0], index: null };
+      return cache;
+    }
+    function indexedRows() {
+      const t = table();
+      if (!t) return [];
+      if (!t.index)
+        t.index = [...t.el.querySelectorAll("tbody tr")].map((el) => {
+          const first = el.cells[t.headers.indexOf("LOTERIA")];
+          const code = trimCode(
+            first?.querySelector('[data-slot="badge"]')?.textContent
+          );
+          const name = first?.querySelector(".font-medium")?.textContent.trim();
+          const inputs = Object.fromEntries(
+            Object.entries(HEADERS).map(([k, h]) => [
+              k,
+              el.cells[t.headers.indexOf(h)]?.querySelector("input")
+            ])
+          );
+          return {
+            el,
+            code,
+            name,
+            inputs,
+            procCell: el.cells[t.headers.indexOf("PROC")]
+          };
+        }).filter(
+          (r) => r.code && r.name && Object.values(r.inputs).every(Boolean)
+        );
+      return t.index;
+    }
+    function readRow(r) {
+      return {
+        ...r,
+        fields: fields(
+          Object.fromEntries(FIELD_NAMES.map((k) => [k, r.inputs[k].value]))
+        ),
+        processed: r.procCell?.querySelector(
+          ".lucide-circle-check, .lucide-check-circle-2, .lucide-circle-check-big, .lucide-circle-check-2"
+        ) ? true : r.procCell?.querySelector(".lucide-circle-x") ? false : null
+      };
+    }
+    function rows() {
+      return indexedRows().map(readRow);
+    }
+    function view() {
+      const forms = [...doc.querySelectorAll("#root form")].filter(
+        (f) => !f.closest('[role="dialog"]')
+      );
+      const matches = forms.map((form2) => ({
+        form: form2,
+        search: [...form2.querySelectorAll('button[type="submit"]')].find(
+          (b) => label(b) === "BUSCAR"
+        )
+      })).filter((x) => x.search);
+      const { form, search } = matches.length === 1 ? matches[0] : {};
+      const picker = form?.querySelector('button[aria-haspopup="dialog"]');
+      const serverButton = doc.querySelector(
+        'button[title="Servidor cuyos datos se est\xE1n viendo"]'
+      );
+      const server = label(serverButton?.querySelector(".truncate"));
+      let currentRows;
+      const current = {
+        active: active(),
+        selectedDate: parseDate(picker?.textContent),
+        server,
+        busy: !!search?.disabled || publishedBusy > 0,
+        dialog: !!doc.querySelector(
+          '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="dialog"]:not([data-state="closed"]), [role="alertdialog"]:not([data-state="closed"])'
+        ),
+        readOnly: !!doc.querySelector(
+          '[title="Las acciones que modifican datos est\xE1n bloqueadas"]'
+        ),
+        form,
+        search,
+        tableReady: !!table() && !!form && !!serverButton,
+        rowCount: indexedRows().length,
+        // Only a candidate response or a consumer needing values reads all rows.
+        get rows() {
+          return currentRows ??= rows().map((r) => ({
+            ...r,
+            dirty: touched.has(touchKey(r.code, current)) || sessionWrites.has(touchKey(r.code, current)) || dependentWrites.has(touchKey(r.code, current))
+          }));
+        }
+      };
+      return current;
+    }
+    function snapshot() {
+      return context.snapshot(view());
+    }
+    function assert(snap) {
+      return context.assert(snap, view());
+    }
+    function onNative(event) {
+      const v = view();
+      if (event.type === "start") {
+        nativeRequests.set(event.id, {
+          server: v.server,
+          date: parseDate(event.date),
+          serverId: event.serverId
+        });
+        if (event.kind === "main") {
+          if (!v.active || parseDate(event.date) !== v.selectedDate) {
+            context.invalidate("Consulta sin contexto verificable.");
+            return;
+          }
+          const id = context.begin({
+            date: parseDate(event.date),
+            server: v.server,
+            serverId: event.serverId
+          });
+          nativeRequests.get(event.id).contextId = id;
+        } else if (event.kind === "publishing") {
+          publishedBusy++;
+          context.invalidate("Publicaci\xF3n en curso; esperando nueva carga.");
+        }
+        return;
+      }
+      const req = nativeRequests.get(event.id);
+      nativeRequests.delete(event.id);
+      if (!req) return;
+      if (event.kind === "publishing") {
+        publishedBusy = Math.max(0, publishedBusy - 1);
+        return;
+      }
+      if (event.kind === "main") {
+        if (event.type === "success" && req.server === v.server && v.active)
+          context.finish(req.contextId, event.data);
+        else context.fail(req.contextId);
+        setTimeout(() => {
+          context.sync(view());
+          onChange();
+        }, 120);
+      }
+      const serverKey = `${req.server}|${req.serverId}`;
+      if (event.kind === "rules")
+        rulesByServer.set(
+          serverKey,
+          event.type === "success" && Array.isArray(event.data?.reglas) ? event.data.reglas : null
+        );
+      if (event.kind === "revision")
+        revisionByDate.set(
+          `${serverKey}|${req.date}`,
+          event.type === "success" && Array.isArray(event.data?.revisiones) ? event.data.revisiones : null
+        );
+      onChange();
+    }
+    function find(code) {
+      const r = indexedRows().filter((r2) => r2.code === code);
+      return r.length === 1 ? readRow(r[0]) : null;
+    }
+    function rowBlock(code, keys, snap, purpose = "fill") {
+      assert(snap);
+      if (rowSuspended(code, snap))
+        return { motivo: "llenado_suspendido", codigo: code, proposito: purpose };
+      const row = find(code), v = view(), key = touchKey(code, v);
+      const own = sessionWrites.get(key), dependent = dependentWrites.get(key);
+      const rules = rulesByServer.get(`${snap.server}|${snap.serverId}`) || [];
+      const ownSource = own && equalFields(own.fields, row?.fields) && sameBaseline(own.baseline, snap.persisted.get(code));
+      const ownDependent = dependent && equalFields(dependent.fields, row?.fields) && sameBaseline(dependent.baseline, snap.persisted.get(code)) && ruleSignature(
+        dependentGroups(dependent.principal, rules).get(code) || []
+      ) === dependent.signature;
+      const localEvidence = touched.has(key) ? "manual" : ownSource || ownDependent ? "own" : null;
+      const result = checkRow({
+        snap,
+        code,
+        keys,
+        visible: row,
+        purpose,
+        localEvidence,
+        previousProof: snap.verifiedRows.get(code) || snap.previousVerified.get(code)
+      });
+      if (!result.ok)
+        return {
+          motivo: result.motivo,
+          codigo: code,
+          campos: result.campos,
+          proposito: result.proposito
+        };
+      context.recordProof(code, result.proof, snap);
+      return null;
+    }
+    function locked(row) {
+      return !row || row.processed !== false || Object.values(row.inputs).some((x) => x.disabled || x.readOnly) || ![...row.el.querySelectorAll("button")].some(
+        (b) => (b.title === "Procesar" || label(b) === "PROCESAR") && !b.disabled
+      );
+    }
+    function hasConflict(code, snap) {
+      const data = revisionByDate.get(
+        `${snap.server}|${snap.serverId}|${snap.date}`
+      );
+      return !data || data.some((r) => trimCode(r.loteria) === code && r.estado === "conflicto");
+    }
+    function canFill(code, expected, snap) {
+      return !fillBlock(code, expected, snap);
+    }
+    function dependentGroups(code, rules) {
+      const groups = /* @__PURE__ */ new Map();
+      for (const rule of rules.filter(
+        (r) => r.activo && trimCode(r.principal) === code
+      )) {
+        const dependent = trimCode(rule.dependiente);
+        if (!groups.has(dependent)) groups.set(dependent, []);
+        groups.get(dependent).push(rule);
+      }
+      return groups;
+    }
+    const ruleSignature = (rules) => JSON.stringify(rules.map((rule) => FIELD_NAMES.map((k) => rule[k] ?? "")));
+    const baseline = (stored) => ({
+      ...fields(stored),
+      procesado: stored?.procesado
+    });
+    const sameBaseline = (a, b) => !!a && !!b && a.procesado === b.procesado && equalFields(a, b);
+    function isOwnDependent(code, row, dependent, rules, snap, v) {
+      const own = dependentWrites.get(touchKey(dependent.code, v));
+      return own?.principal === code && own.serverId === snap.serverId && own.signature === ruleSignature(rules) && equalFields(own.sourceFields, row.fields) && equalFields(own.fields, dependent.fields) && sameBaseline(own.sourceBaseline, snap.persisted.get(code)) && sameBaseline(own.baseline, snap.persisted.get(dependent.code));
+    }
+    function fillBlock(code, expected, snap) {
+      assert(snap);
+      if (!validExpected(expected)) return { motivo: "campos_invalidos" };
+      const v = view(), row = find(code), serverKey = `${snap.server}|${snap.serverId}`, rules = rulesByServer.get(serverKey);
+      if (rowSuspended(code, snap)) return { motivo: "llenado_suspendido" };
+      if (locked(row)) return { motivo: "fila_bloqueada" };
+      if (row.dirty || touched.has(touchKey(code, v)))
+        return { motivo: "edicion_local" };
+      if (!rules) return { motivo: "reglas_no_disponibles" };
+      if (!revisionByDate.has(`${serverKey}|${snap.date}`) || !revisionByDate.get(`${serverKey}|${snap.date}`))
+        return { motivo: "revision_no_disponible" };
+      if (hasConflict(code, snap)) return { motivo: "conflicto_nativo" };
+      if (Object.entries(expected).some(
+        ([k, value]) => row.fields[k] && row.fields[k] !== value
+      ))
+        return { motivo: "valores_existentes_distintos" };
+      const affected = { ...expected };
+      if (expected.pick3) affected.primera = expected.pick3.slice(-2);
+      if (expected.pick4) {
+        affected.segunda = expected.pick4.slice(0, 2);
+        affected.tercera = expected.pick4.slice(2);
+      }
+      const sourceKeys = new Set(Object.keys(affected));
+      const groups = dependentGroups(code, rules);
+      for (const group of groups.values())
+        for (const rule of group) {
+          if (projectRule(rule, row.fields) === null)
+            return { motivo: "regla_dependiente_desconocida" };
+          for (const token of FIELD_NAMES.map((key) => rule[key])) {
+            const read = {
+              "1ra": "primera",
+              "2da": "segunda",
+              "3ra": "tercera",
+              p3: "pick3",
+              p4: "pick4"
+            }[token];
+            if (read) sourceKeys.add(read);
+            else if (typeof token === "string" && /^p[34]:/.test(token))
+              sourceKeys.add(token[1] === "3" ? "pick3" : "pick4");
+          }
+        }
+      const block = rowBlock(code, [...sourceKeys], snap, "fill");
+      if (block) return block;
+      if (Object.entries(affected).some(
+        ([k, value]) => row.fields[k] && row.fields[k] !== value
+      ))
+        return { motivo: "premios_derivados_distintos" };
+      for (const [dependentCode, group] of dependentGroups(code, rules)) {
+        if (!dependentCode) return { motivo: "regla_dependiente_invalida" };
+        if (!snap.persisted.has(dependentCode)) {
+          if (find(dependentCode) || snap.invalidRows.has(dependentCode))
+            return {
+              motivo: "dependiente_no_verificada",
+              dependiente: dependentCode
+            };
+          continue;
+        }
+        const dependent = find(dependentCode);
+        if (locked(dependent))
+          return { motivo: "dependiente_bloqueada", dependiente: dependentCode };
+        if (touched.has(touchKey(dependentCode, v)))
+          return { motivo: "dependiente_editada", dependiente: dependentCode };
+        const keys = [
+          ...new Set(
+            group.flatMap(
+              (rule) => Object.keys(projectRule(rule, row.fields) || {})
+            )
+          )
+        ];
+        if (keys.length) {
+          const block2 = rowBlock(dependentCode, keys, snap, "dependency");
+          if (block2) return { ...block2, dependiente: dependentCode };
+        }
+        if (Object.values(dependent.fields).some(Boolean) && !isOwnDependent(code, row, dependent, group, snap, v))
+          return {
+            motivo: "dependiente_con_valores",
+            dependiente: dependentCode
+          };
+        if (Object.values(dependent.fields).some(Boolean) && hasConflict(dependentCode, snap))
+          return { motivo: "conflicto_dependiente", dependiente: dependentCode };
+      }
+      return null;
+    }
+    const effectSignature = (code, rules) => JSON.stringify(
+      [...dependentGroups(code, rules)].map(([dependent, group]) => [
+        dependent,
+        ruleSignature(group)
+      ])
+    );
+    function effectBlock(receipt, snap) {
+      const v = view(), rules = rulesByServer.get(`${snap.server}|${snap.serverId}`);
+      if (!rules || effectSignature(receipt.code, rules) !== receipt.signature)
+        return { motivo: "reglas_cambiaron", proposito: "dependency" };
+      const source = find(receipt.code);
+      if (locked(source) || touched.has(touchKey(receipt.code, v)) || hasConflict(receipt.code, snap) || !equalFields(source.fields, receipt.fields))
+        return { motivo: "fuente_cambio", proposito: "fill" };
+      for (const effect of receipt.effects) {
+        const dependent = find(effect.code);
+        if (rowSuspended(effect.code, snap) || locked(dependent) || touched.has(touchKey(effect.code, v)) || hasConflict(effect.code, snap) || !equalFields(dependent.fields, effect.fields))
+          return {
+            motivo: "efectos_nativos_distintos",
+            dependiente: effect.code,
+            proposito: "dependency"
+          };
+      }
+      return null;
+    }
+    function suspendScope(code, effects, snap) {
+      rowSuspended(code, snap);
+      suspended.add(code);
+      for (const effect of effects) suspended.add(effect.code);
+    }
+    function presentationBlock(code, expected, snap) {
+      assert(snap);
+      const receipt = sessionWrites.get(touchKey(code, view()));
+      if (!receipt || !equalFields(receipt.expected, expected, Object.keys(expected)))
+        return { motivo: "sin_prueba_de_llenado", proposito: "presented" };
+      const block = effectBlock(receipt, snap);
+      if (block) suspendScope(code, receipt.effects, snap);
+      return block;
+    }
+    function settleNativeQueue() {
+      return new Promise((resolve) => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => {
+          channel.port1.close();
+          channel.port2.close();
+          resolve();
+        };
+        channel.port2.postMessage(null);
+      });
+    }
+    async function fill(code, expected, snap, guard = () => {
+    }) {
+      if (!canFill(code, expected, snap)) return false;
+      const v = view(), userActivity = activity, focus = doc.activeElement;
+      const stepFields = { ...find(code).fields };
+      const sourceFields = { ...stepFields, ...expected };
+      if (expected.pick3) sourceFields.primera = expected.pick3.slice(-2);
+      if (expected.pick4) {
+        sourceFields.segunda = expected.pick4.slice(0, 2);
+        sourceFields.tercera = expected.pick4.slice(2);
+      }
+      const dependentPlan = [];
+      const rules = rulesByServer.get(`${snap.server}|${snap.serverId}`);
+      for (const [dependentCode, group] of dependentGroups(code, rules)) {
+        const dependent = find(dependentCode);
+        if (!dependent || !snap.persisted.has(dependentCode)) continue;
+        const projections = group.map((rule) => projectRule(rule, sourceFields));
+        if (projections.some((projection) => projection === null)) continue;
+        dependentPlan.push({
+          code: dependentCode,
+          principal: code,
+          date: snap.date,
+          serverId: snap.serverId,
+          signature: ruleSignature(group),
+          sourceFields,
+          sourceBaseline: baseline(snap.persisted.get(code)),
+          baseline: baseline(snap.persisted.get(dependentCode)),
+          fields: Object.assign({ ...dependent.fields }, ...projections),
+          initialFields: { ...dependent.fields },
+          rules: group
+        });
+      }
+      const signature = effectSignature(code, rules);
+      let hasWritten = false;
+      const receiptFor = (currentFields) => ({
+        code,
+        signature,
+        fields: { ...currentFields },
+        effects: dependentPlan.map((plan) => ({
+          code: plan.code,
+          fields: Object.assign(
+            { ...plan.initialFields },
+            ...hasWritten ? plan.rules.map((rule) => projectRule(rule, currentFields)) : []
+          )
+        }))
+      });
+      const scrolling = [...doc.querySelectorAll("#root div")].filter((x2) => x2.scrollTop || x2.scrollLeft).map((el) => ({ el, top: el.scrollTop, left: el.scrollLeft }));
+      const x = win.scrollX, y = win.scrollY;
+      const keys = Object.keys(expected).filter(
+        (k) => !(k === "primera" && expected.pick3) && !(["segunda", "tercera"].includes(k) && expected.pick4)
+      );
+      let ok = true, completed = false, settled = false;
+      try {
+        for (const key of keys) {
+          assert(snap);
+          guard();
+          const row = find(code);
+          if (locked(row) || effectBlock(receiptFor(stepFields), snap) || activity !== userActivity || touched.has(touchKey(code, v))) {
+            ok = false;
+            break;
+          }
+          const input = row.inputs[key];
+          if (clean(input.value) === expected[key]) continue;
+          if (clean(input.value) !== "") {
+            ok = false;
+            break;
+          }
+          const setter = Object.getOwnPropertyDescriptor(
+            win.HTMLInputElement.prototype,
+            "value"
+          ).set;
+          setter.call(input, expected[key]);
+          const event = new win.Event("input", { bubbles: true });
+          ownEvents.add(event);
+          input.dispatchEvent(event);
+          hasWritten = true;
+          stepFields[key] = expected[key];
+          if (key === "pick3") stepFields.primera = expected[key].slice(-2);
+          if (key === "pick4") {
+            stepFields.segunda = expected[key].slice(0, 2);
+            stepFields.tercera = expected[key].slice(2);
+          }
+          await Promise.resolve();
+          if (dependentPlan.length && key !== keys.at(-1))
+            await settleNativeQueue();
+          assert(snap);
+          guard();
+          if (effectBlock(receiptFor(stepFields), snap) || clean(find(code)?.inputs[key]?.value) !== expected[key]) {
+            ok = false;
+            break;
+          }
+        }
+        await sleep(35);
+        settled = true;
+        assert(snap);
+        guard();
+        const latest = find(code);
+        ok = ok && !!latest && equalFields(latest.fields, expected, Object.keys(expected)) && !effectBlock(receiptFor(stepFields), snap) && activity === userActivity && !touched.has(touchKey(code, v));
+        completed = ok;
+      } finally {
+        if (!completed) {
+          suspendScope(code, dependentPlan, snap);
+        }
+        if (!settled) await sleep(0);
+        if (activity === userActivity) {
+          if (focus?.isConnected && doc.activeElement !== focus)
+            focus.focus({ preventScroll: true });
+          for (const s of scrolling)
+            if (s.el.isConnected) {
+              s.el.scrollTop = s.top;
+              s.el.scrollLeft = s.left;
+            }
+          win.scrollTo(x, y);
+        }
+      }
+      if (ok) {
+        sessionWrites.set(touchKey(code, v), {
+          ...receiptFor(sourceFields),
+          expected: { ...expected },
+          baseline: baseline(snap.persisted.get(code))
+        });
+        for (const [key, own] of dependentWrites)
+          if (own.date !== snap.date || own.serverId !== snap.serverId)
+            dependentWrites.delete(key);
+        for (const plan of dependentPlan) {
+          const key = touchKey(plan.code, v), dependent = find(plan.code);
+          dependentWrites.delete(key);
+          if (!locked(dependent) && !touched.has(key) && !hasConflict(plan.code, snap) && equalFields(find(code).fields, sourceFields) && equalFields(dependent.fields, plan.fields))
+            dependentWrites.set(key, plan);
+        }
+      }
+      return ok;
+    }
+    function hasImminentDraw(snap) {
+      assert(snap);
+      const t = table(), column = t?.headers.indexOf("HORA"), now = Date.now();
+      if (column == null || column < 0) return false;
+      return indexedRows().some(
+        (row) => row.procCell?.querySelector(".lucide-circle-x") && isNearDraw(row.el.cells[column]?.textContent, now)
+      );
+    }
+    function refreshIfSafe(snap) {
+      assert(snap);
+      if (Date.now() - lastRefresh < 12e4) return false;
+      const v = view();
+      const prefix = `${snap.server}|${snap.date}|`;
+      const published = (code) => {
+        const row = find(code), stored = snap.persisted.get(code);
+        return stored?.procesado === true && row?.processed === true && equalFields(row.fields, stored);
+      };
+      if (v.dialog || v.busy || [...touched].some(
+        (key) => key.startsWith(prefix) && !published(key.slice(prefix.length))
+      ) || [...sessionWrites, ...dependentWrites].some(
+        ([key, write]) => key.startsWith(prefix) && !published(write.code)
+      ) || v.rows.some(
+        (r) => r.dirty && !published(r.code) || !equalFields(r.fields, snap.persisted.get(r.code))
+      ))
+        return false;
+      lastRefresh = Date.now();
+      v.form?.requestSubmit(v.search);
+      return true;
+    }
+    doc.addEventListener(
+      "input",
+      (event) => {
+        const row = indexedRows().find(
+          (r) => Object.values(r.inputs).includes(event.target)
+        );
+        if (row && !ownEvents.has(event)) {
+          const v = view();
+          touched.add(touchKey(row.code, v));
+          for (const [key, own] of dependentWrites) {
+            if (own.date !== v.selectedDate) continue;
+            const rules = rulesByServer.get(`${v.server}|${own.serverId}`) || [];
+            if (own.principal === row.code || own.code === row.code || rules.some(
+              (rule) => rule.activo && trimCode(rule.principal) === row.code && trimCode(rule.dependiente) === own.code
+            )) {
+              dependentWrites.delete(key);
+              touched.add(key);
+            }
+          }
+          activity++;
+          onChange();
+        }
+      },
+      true
+    );
+    for (const type of ["pointerdown", "keydown"])
+      doc.addEventListener(type, () => activity++, true);
+    doc.addEventListener(
+      "submit",
+      (e) => {
+        if (e.target === view().form) context.prepareSearch(view());
+      },
+      true
+    );
+    function watch() {
+      const observer = new win.MutationObserver((records) => {
+        if (records.some((r) => r.type === "childList")) cache = null;
+        context.sync(view());
+        onChange();
+      });
+      observer.observe(doc.getElementById("root") || doc.body, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ["disabled", "title"]
+      });
+    }
+    if (doc.body) watch();
+    else doc.addEventListener("DOMContentLoaded", watch, { once: true });
+    win.addEventListener("popstate", () => context.sync(view()));
+    return {
+      onNative,
+      snapshot,
+      assert,
+      rows,
+      find,
+      fill,
+      canFill,
+      fillBlock,
+      rowBlock,
+      presentationBlock,
+      hasConflict,
+      refreshIfSafe,
+      hasImminentDraw,
+      view,
+      isDirty: (code) => touched.has(touchKey(code, view())),
+      get message() {
+        return context.message;
+      },
+      // Suspend effects without losing the verified baseline for unsaved edits.
+      // A fresh matching native response is still required before resuming.
+      invalidate: (reason) => context.prepareSearch(view(), reason)
+    };
+  }
+
+  // ../Mango-react/src/native.js
+  var BASE = "/api/loteria/resultadosLoteria2";
+  function installNativeObserver(page, exportToPage, notify) {
+    const original = page.fetch;
+    let sequence = 0;
+    if (typeof original !== "function") return false;
+    const report = (event) => {
+      try {
+        notify(event);
+      } catch {
+      }
+    };
+    function observe(input, options) {
+      let meta;
+      try {
+        const url = new URL(
+          typeof input === "string" ? input : input.url,
+          page.location.href
+        );
+        const origin = new URL(page.location.href).origin;
+        const kind = url.pathname === BASE ? "main" : url.pathname === BASE + "/dependientes" ? "rules" : url.pathname === BASE + "/revision" ? "revision" : url.pathname === BASE + "/procesar" ? "publishing" : null;
+        if (url.origin === origin && kind) {
+          const method = String(
+            options?.method || input?.method || "GET"
+          ).toUpperCase();
+          const body = typeof options?.body === "string" ? JSON.parse(options.body) : null;
+          const headers = new Headers(options?.headers || input?.headers || {});
+          meta = {
+            id: ++sequence,
+            kind,
+            date: body?.fecha || url.searchParams.get("fecha"),
+            serverId: headers.get("X-Servidor") || "",
+            method
+          };
+          report({ type: "start", ...meta });
+        }
+      } catch {
+      }
+      let result;
+      try {
+        result = Reflect.apply(original, this, arguments);
+      } catch (error) {
+        if (meta) report({ type: "failure", ...meta });
+        throw error;
+      }
+      if (meta) {
+        try {
+          result.then(
+            exportToPage((response) => {
+              try {
+                if (!response.ok) throw new Error("native_http_error");
+                if (meta.kind === "publishing") {
+                  report({ type: "success", ...meta });
+                  return;
+                }
+                const clone = response.clone();
+                void (async () => {
+                  try {
+                    const text = await clone.text();
+                    if (text.length > 4e6)
+                      throw new Error("native_payload_too_large");
+                    const data = JSON.parse(text);
+                    report({ type: "success", ...meta, data });
+                  } catch {
+                    report({ type: "failure", ...meta });
+                  }
+                })();
+              } catch {
+                report({ type: "failure", ...meta });
+              }
+            }, page),
+            exportToPage(() => report({ type: "failure", ...meta }), page)
+          );
+        } catch {
+          report({ type: "failure", ...meta });
+        }
+      }
+      return result;
+    }
+    try {
+      page.fetch = exportToPage(observe, page);
+      return page.fetch !== original;
+    } catch {
+      return false;
+    }
+  }
+
+  // src/salv-sources.js
+  var TINI = "https://tini.algorym.cloud";
+  var APOSTEMOS = "https://ilottery.loto.sv/websales/index.php?action=drawinfo";
+  var DAY = 864e5;
+  var drawDate = new Intl.DateTimeFormat("es-SV", {
+    timeZone: "UTC",
+    weekday: "long",
+    day: "numeric",
+    month: "long"
+  });
+  var drawClock = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/El_Salvador",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23"
+  });
+  var SALV_DRAWS = Object.freeze({
+    "SALV-11AM": { name: "SALV 11AM", period: /^11 00 A ?M$/, hour: 11 },
+    "SALV-9PM": { name: "SALV 9PM", period: /^0?9 00 P ?M$/, hour: 21 }
+  });
+  var number = (text) => {
+    const value = String(text ?? "").trim();
+    return /^\d{2}$/.test(value) ? value : null;
+  };
+  var one = (items) => items.length === 1 ? items[0] : null;
+  function readTini(document2, date, draw) {
+    if (!date || parseDate(date) !== date) return null;
+    const header = one(document2.querySelectorAll(".results-head"));
+    const heading = normalizeLabel(header?.querySelector("h2")?.textContent);
+    const day = Date.parse(date + "T12:00:00Z");
+    if (heading !== normalizeLabel(drawDate.format(day))) return null;
+    const nav = document2.querySelector('nav[aria-label="Resultados por d\xEDa"]');
+    const current = one(nav?.querySelectorAll('a[aria-current="page"]') || []);
+    const currentPath = current?.getAttribute("href");
+    if (currentPath !== `/resultados/${date}/` && (currentPath !== "/" || ![...nav.querySelectorAll("a")].some(
+      (link) => link.getAttribute("href") === `/resultados/${new Date(day - DAY).toISOString().slice(0, 10)}/`
+    )))
+      return null;
+    const card = one(
+      [...header.nextElementSibling?.querySelectorAll("article") || []].filter(
+        (item) => normalizeLabel(item.querySelector("h3")?.textContent) === "EL SALVADOR"
+      )
+    );
+    const row = one(
+      [...card?.querySelectorAll(".draw-row") || []].filter(
+        (item) => draw.period.test(
+          normalizeLabel(item.querySelector(".draw-time")?.textContent)
+        )
+      )
+    );
+    return number(one(row?.querySelectorAll(".ball") || [])?.textContent);
+  }
+  function readApostemos(script, date, draw) {
+    const json = /^\s*var drawinfofull\s*=\s*'(\{[^\r\n]*\})'\s*;/.exec(
+      script
+    )?.[1];
+    if (!json) return null;
+    const data = JSON.parse(json);
+    const ids = data.open_draws?.Diaria;
+    const entry = Array.isArray(ids) && ids.length === 1 ? data.draw_info?.[ids[0]] : null;
+    const result = entry?.last_known_result;
+    if (!Number.isSafeInteger(result?.drawdate) || !draw.period.test(normalizeLabel(entry.display_strings?.es?.lastDrawPeriod)))
+      return null;
+    const parts = Object.fromEntries(
+      drawClock.formatToParts(result.drawdate).map(({ type, value }) => [type, value])
+    );
+    const minute = Number(parts.hour) * 60 + Number(parts.minute);
+    if (`${parts.year}-${parts.month}-${parts.day}` !== date || Math.abs(minute - draw.hour * 60) > 5)
+      return null;
+    return number(result.results);
+  }
+  function getText(request, url) {
+    return new Promise((resolve, reject) => {
+      const fail = () => reject(Error("fuente_no_disponible"));
+      request({
+        method: "GET",
+        url,
+        anonymous: true,
+        timeout: 4500,
+        headers: { "Cache-Control": "no-cache" },
+        onload(response) {
+          try {
+            if (response.status !== 200 || typeof response.responseText !== "string" || new URL(response.finalUrl || url).origin !== new URL(url).origin)
+              return fail();
+            resolve(response.responseText);
+          } catch {
+            fail();
+          }
+        },
+        onerror: fail,
+        ontimeout: fail,
+        onabort: fail
+      });
+    });
+  }
+  async function lookupSalv({
+    request,
+    parseHtml,
+    date,
+    code,
+    onSource,
+    guard
+  }) {
+    const draw = SALV_DRAWS[code];
+    if (!Object.hasOwn(SALV_DRAWS, code) || !date || parseDate(date) !== date)
+      return null;
+    const sources = [
+      {
+        name: "Tini Tiempos",
+        url: `${TINI}/resultados/${date}/?t=${Date.now()}`,
+        read: (body) => readTini(parseHtml(body), date, draw)
+      },
+      {
+        name: "Apostemos",
+        url: APOSTEMOS,
+        read: (body) => readApostemos(body, date, draw)
+      }
+    ];
+    for (const source of sources) {
+      guard();
+      onSource(source.name);
+      let value;
+      try {
+        value = source.read(await getText(request, source.url));
+      } catch {
+      }
+      guard();
+      if (value !== null && value !== void 0)
+        return { value, source: source.name };
+    }
+    return null;
+  }
+
+  // src/salv-buttons.js
+  var HIGHLIGHT_MS = 2e3;
+  function createSalvButtons(central2, doc, { request, parseHtml }) {
+    const buttons2 = /* @__PURE__ */ new Map();
+    const pending = /* @__PURE__ */ new Set();
+    const feedback = /* @__PURE__ */ new Map();
+    const highlighted = /* @__PURE__ */ new Map();
+    function highlight(code, input) {
+      const previous = highlighted.get(code);
+      if (previous === input) return;
+      previous?.removeAttribute("data-diarias-react-green");
+      if (input) {
+        input.setAttribute("data-diarias-react-green", "");
+        highlighted.set(code, input);
+      } else highlighted.delete(code);
+    }
+    function display(code, message, tone = "", fill = null) {
+      feedback.set(code, {
+        message,
+        tone,
+        date: central2.view().selectedDate,
+        fill
+      });
+      sync();
+    }
+    async function fillRow(code) {
+      if (pending.has(code)) return;
+      const snap = central2.snapshot();
+      if (!snap) {
+        display(code, central2.message, "warning");
+        return;
+      }
+      const guard = () => {
+        central2.assert(snap);
+        if (central2.rowBlock(code, ["primera"], snap))
+          throw Error("fila_no_disponible");
+      };
+      pending.add(code);
+      try {
+        const result = await lookupSalv({
+          request,
+          parseHtml,
+          date: snap.date,
+          code,
+          guard,
+          onSource: (source) => display(code, `Consultando ${source}\u2026`)
+        });
+        if (!result) {
+          display(code, "Sin resultado verificado para este sorteo.", "warning");
+          return;
+        }
+        const expected = { primera: result.value };
+        const filled = await central2.fill(code, expected, snap);
+        if (filled) central2.assert(snap);
+        display(
+          code,
+          filled ? `Llenado \xB7 ${result.source}` : "Revisa la fila antes de volver a intentar.",
+          filled ? "success" : "warning",
+          filled ? {
+            value: result.value,
+            epoch: snap.epoch,
+            until: Date.now() + HIGHLIGHT_MS
+          } : null
+        );
+        if (filled) setTimeout(sync, HIGHLIGHT_MS);
+      } catch (error) {
+        display(
+          code,
+          error.message === "context_changed" ? "Cambi\xF3 la tabla. Pulsa Buscar y vuelve a intentar." : "La fila cambi\xF3 o tiene una edici\xF3n pendiente.",
+          "warning"
+        );
+      } finally {
+        pending.delete(code);
+        sync();
+      }
+    }
+    function sync() {
+      const { active, selectedDate } = central2.view();
+      const snap = active ? central2.snapshot() : null;
+      for (const [code, draw] of Object.entries(SALV_DRAWS)) {
+        const row = active ? central2.find(code) : null;
+        const lotteryCell = row && [...row.el.cells].find(
+          (cell) => cell.querySelector('[data-slot="badge"]')?.textContent.trim() === code
+        );
+        let ui = buttons2.get(code);
+        if (!lotteryCell || normalizeLabel(row.name) !== draw.name) {
+          highlight(code);
+          ui?.container.remove();
+          buttons2.delete(code);
+          if (!active) feedback.delete(code);
+          continue;
+        }
+        if (ui?.container.parentElement !== lotteryCell) {
+          ui?.container.remove();
+          const container = doc.createElement("span");
+          container.className = "diarias-react";
+          const button = doc.createElement("button");
+          button.type = "button";
+          button.setAttribute("aria-label", `Llenar ${draw.name}`);
+          button.title = `Llenar ${draw.name} \xB7 Tini Tiempos / Apostemos`;
+          button.addEventListener("click", () => void fillRow(code));
+          const status = doc.createElement("span");
+          status.setAttribute("role", "status");
+          container.append(button, status);
+          lotteryCell.append(container);
+          ui = { container, button, status };
+          buttons2.set(code, ui);
+        }
+        const processing = pending.has(code);
+        const busy = String(processing);
+        if (ui.button.getAttribute("aria-busy") !== busy)
+          ui.button.setAttribute("aria-busy", busy);
+        const disabled = processing || row.processed !== false;
+        if (ui.button.disabled !== disabled) ui.button.disabled = disabled;
+        let state = feedback.get(code);
+        if (state && (state.date !== selectedDate || state.fill && state.fill.value !== row.fields.primera)) {
+          feedback.delete(code);
+          state = null;
+        }
+        const message = row.processed ? "Procesada" : state?.message || "";
+        if (ui.status.textContent !== message) ui.status.textContent = message;
+        const tone = row.processed ? "" : state?.tone || "";
+        if (ui.status.dataset.tone !== tone) ui.status.dataset.tone = tone;
+        const fill = state?.fill;
+        if (fill && snap?.epoch === fill.epoch && Date.now() < fill.until && row.processed === false && !central2.isDirty(code))
+          highlight(code, row.inputs.primera);
+        else highlight(code);
+      }
+    }
+    return { sync };
+  }
+
+  // src/style.css
+  var style_default = '.diarias-react {\n  display: inline-flex;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 4px 7px;\n  margin-top: 3px;\n  font-size: 0.69rem;\n}\n\n.diarias-react button {\n  display: inline-grid;\n  place-items: center;\n  width: 1.65rem;\n  height: 1.65rem;\n  padding: 0;\n  border: 1px solid #77b5a5;\n  border-radius: 6px;\n  background: #edf7f4;\n  color: #214d41;\n  cursor: pointer;\n}\n\n.diarias-react button::before {\n  content: "\u21BB";\n  display: block;\n  font:\n    600 1rem/1 system-ui,\n    sans-serif;\n}\n\n.diarias-react button:hover:not(:disabled) {\n  background: #d7eee6;\n}\n.diarias-react button:focus-visible {\n  outline: 2px solid #248574;\n  outline-offset: 2px;\n}\n.diarias-react button:disabled {\n  opacity: 0.55;\n  cursor: default;\n}\n.diarias-react button[aria-busy="true"] {\n  cursor: progress;\n}\n.diarias-react button[aria-busy="true"]::before {\n  animation: diarias-react-spin 0.7s linear infinite;\n}\n\n@keyframes diarias-react-spin {\n  to {\n    transform: rotate(1turn);\n  }\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .diarias-react button[aria-busy="true"]::before {\n    animation: none;\n  }\n}\n\n.diarias-react [role="status"] {\n  white-space: normal;\n}\n.diarias-react [data-tone="success"] {\n  color: var(--diarias-ok, #17634f);\n}\n.diarias-react [data-tone="warning"] {\n  color: var(--diarias-warning, #80571c);\n}\n.dark .diarias-react {\n  --diarias-ok: #91dbc4;\n  --diarias-warning: #f4ce95;\n}\n\ninput[data-diarias-react-green] {\n  background-color: #d4edda !important;\n  border-color: #28a745 !important;\n  color: #14532d !important;\n}\n';
+
+  // src/main.js
+  var central = createCentralAdapter(document, window, scheduleRender);
+  var buttons = createSalvButtons(central, document, {
+    request: GM_xmlhttpRequest,
+    parseHtml: (html) => new DOMParser().parseFromString(html, "text/html")
+  });
+  var scheduled = false;
+  var observing = typeof unsafeWindow !== "undefined" && typeof exportFunction === "function" && installNativeObserver(
+    unsafeWindow,
+    (fn, target) => exportFunction(fn, target),
+    central.onNative
+  );
+  function scheduleRender() {
+    if (!observing || scheduled) return;
+    scheduled = true;
+    setTimeout(() => {
+      scheduled = false;
+      buttons.sync();
+    }, 0);
+  }
+  function start() {
+    if (!observing) return;
+    const sheet = document.createElement("style");
+    sheet.textContent = style_default;
+    (document.head || document.documentElement).append(sheet);
+    window.addEventListener("popstate", scheduleRender);
+    scheduleRender();
+  }
+  if (document.body) start();
+  else document.addEventListener("DOMContentLoaded", start, { once: true });
+})();

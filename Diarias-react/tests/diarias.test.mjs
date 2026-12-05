@@ -1,0 +1,284 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { after, test } from "node:test";
+import { build } from "esbuild";
+import { firefox } from "playwright";
+import { clockSource } from "../../Mango-react/tests/time.mjs";
+
+const script = await readFile("Diarias-React.user.js", "utf8");
+const mango = await readFile(
+  "../Mango-react/Mango-Rover-React.user.js",
+  "utf8",
+);
+const fixtureSource = await readFile(
+  "../Mango-react/tests/fixture.jsx",
+  "utf8",
+);
+const fixture = (
+  await build({
+    stdin: {
+      contents: fixtureSource,
+      loader: "jsx",
+      resolveDir: process.cwd(),
+    },
+    bundle: true,
+    write: false,
+  })
+).outputFiles[0].text;
+const server = createServer((req, res) => {
+  const js = req.url === "/fixture.js";
+  res.setHeader("Content-Type", js ? "text/javascript" : "text/html");
+  res.end(
+    js
+      ? fixture
+      : '<!doctype html><html><head></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>',
+  );
+});
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+const browser = await firefox.launch({
+  headless: true,
+  env: { ...process.env, MOZ_DISABLE_CONTENT_SANDBOX: "1" },
+  firefoxUserPrefs: {
+    "security.sandbox.content.level": 0,
+    "fission.autostart": false,
+  },
+});
+after(async () => {
+  await browser.close();
+  server.close();
+});
+
+function tini(heading = "Martes 27 de octubre") {
+  return `<nav aria-label="Resultados por día">
+    <a href="/" aria-current="page">Hoy</a><a href="/resultados/2026-10-26/">Lun 26</a>
+    </nav><div class="results-head"><h2>${heading}</h2></div>
+    <div class="grid"><article><h3>El Salvador</h3>
+    <div class="draw-row"><span class="draw-time">11:00 AM</span><span class="ball">00</span></div>
+    <div class="draw-row"><span class="draw-time">6:00 PM</span><span class="ball">33</span></div>
+    <div class="draw-row"><span class="draw-time">9:00 PM</span><span class="pending">Pendiente</span></div>
+    </article></div>`;
+}
+
+function apostemos(at = "2026-10-28T02:58:00Z") {
+  return `var drawinfofull='${JSON.stringify({
+    draw_info: {
+      10: {
+        last_known_result: { results: "08 ", drawdate: Date.parse(at) },
+        display_strings: { es: { lastDrawPeriod: "09:00 p. m." } },
+      },
+    },
+    open_draws: { Diaria: [10] },
+  })}';`;
+}
+
+function mockUserscript({ sources, delay, withMango, holdApostemos }) {
+  window.unsafeWindow = window;
+  window.exportFunction = (fn) => fn;
+  window.sourceRequests = [];
+  if (withMango) {
+    window.GM_getValue = (_key, fallback) => fallback;
+    window.GM_setValue = () => {};
+    window.GM_registerMenuCommand = () => {};
+  }
+  window.GM_xmlhttpRequest = ({ url, onload }) => {
+    const host = new URL(url).host;
+    if (!Object.hasOwn(sources, host))
+      throw Error("Solicitud inesperada " + url);
+    sourceRequests.push(host);
+    const reply = () =>
+      onload({ status: 200, responseText: sources[host], finalUrl: url });
+    if (host === "ilottery.loto.sv" && holdApostemos)
+      window.releaseApostemos = reply;
+    else setTimeout(reply, delay);
+  };
+}
+
+async function setup(
+  t,
+  {
+    order = [script],
+    html = tini(),
+    js = apostemos(),
+    delay = 350,
+    holdApostemos = false,
+  } = {},
+) {
+  const page = await browser.newPage();
+  const errors = [];
+  const publications = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.endsWith("/procesar"))
+      publications.push(request.url());
+  });
+  t.after(async () => {
+    try {
+      assert.deepEqual(errors, []);
+      assert.deepEqual(publications, []);
+      assert.equal(await page.evaluate(() => window.processClicks || 0), 0);
+    } finally {
+      await page.close();
+    }
+  });
+  page.setDefaultTimeout(3000);
+  await page.addInitScript({
+    content: [
+      clockSource(),
+      `(${mockUserscript.toString()})(${JSON.stringify({
+        sources: { "tini.algorym.cloud": html, "ilottery.loto.sv": js },
+        delay,
+        withMango: order.includes(mango),
+        holdApostemos,
+      })});`,
+      ...order,
+    ].join("\n"),
+  });
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    let body;
+    if (url.pathname.endsWith("/dependientes")) body = { reglas: [] };
+    else if (url.pathname.endsWith("/revision")) body = { revisiones: [] };
+    else if (url.pathname === "/api/loteria/resultadosLoteria2") {
+      const { fecha } = JSON.parse(route.request().postData());
+      body = await page.evaluate(
+        (date) =>
+          makeFixtureData(date, {
+            REAL: {
+              nombre: "SALV 11AM",
+              abrev: "SALV-11AM",
+              segunda: "X",
+              tercera: "X",
+            },
+            "NY-AM": { nombre: "SALV 9PM", abrev: "SALV-9PM" },
+            "NY-BP": { nombre: "SALV 3PM", abrev: "SALV-3PM" },
+          }),
+        fecha,
+      );
+    } else throw Error("Solicitud nativa inesperada " + url);
+    await route.fulfill({ json: body });
+  });
+  await page.goto(origin + "/loteria/resultados/ver");
+  await page.getByRole("button", { name: "Buscar" }).click();
+  await page.getByRole("button", { name: "Llenar SALV 11AM" }).waitFor();
+  // El adaptador exige que se asiente la respuesta de Buscar antes de escribir.
+  await page.waitForTimeout(220);
+  return page;
+}
+
+const button = (page, draw) =>
+  page.getByRole("button", { name: `Llenar SALV ${draw}` });
+const rowInputs = (page, draw) =>
+  page.locator(`tr[data-code="SALV-${draw}"] input`);
+
+test("instalación propia, consultas prioritarias y animación por sorteo", async (t) => {
+  const page = await setup(t, { holdApostemos: true });
+  assert.match(script, /^\/\/ @name +Diarias React$/m);
+  assert.match(script, /^\/\/ @version +0\.0\.1$/m);
+  assert.doesNotMatch(
+    script,
+    /GM_getValue|mango_react_token|loteriasrovers\.workers\.dev/,
+  );
+  const am = button(page, "11AM");
+  const pm = button(page, "9PM");
+  const highlight = page.locator(
+    'tr[data-code="SALV-11AM"] input[data-diarias-react-green]',
+  );
+  const animation = (control) =>
+    control.evaluate((el) => getComputedStyle(el, "::before").animationName);
+  assert.equal(await button(page, "3PM").count(), 0);
+  assert.equal(await am.textContent(), "");
+  await am.click();
+  assert.equal(await am.getAttribute("aria-busy"), "true");
+  assert.equal(await animation(am), "diarias-react-spin");
+  assert.equal(await animation(pm), "none");
+  await page.getByText("Llenado · Tini Tiempos").waitFor();
+  assert.equal(await am.getAttribute("aria-busy"), "false");
+  assert.deepEqual(
+    await rowInputs(page, "11AM").evaluateAll((inputs) =>
+      inputs.map((el) => el.value),
+    ),
+    ["00", "X", "X", "", ""],
+  );
+  assert.equal(await rowInputs(page, "9PM").first().inputValue(), "");
+  assert.equal(
+    await highlight.evaluate((el) => getComputedStyle(el).backgroundColor),
+    "rgb(212, 237, 218)",
+  );
+  await pm.click();
+  await page.getByText("Consultando Apostemos…").waitFor();
+  assert.equal(await animation(pm), "diarias-react-spin");
+  await page.evaluate(() => releaseApostemos());
+  await page.getByText("Llenado · Apostemos").waitFor();
+  assert.equal(await rowInputs(page, "9PM").first().inputValue(), "08");
+  assert.notEqual(
+    await rowInputs(page, "9PM")
+      .first()
+      .getAttribute("data-diarias-react-green"),
+    null,
+  );
+  assert.deepEqual(await page.evaluate(() => sourceRequests), [
+    "tini.algorym.cloud",
+    "tini.algorym.cloud",
+    "ilottery.loto.sv",
+  ]);
+  await highlight.waitFor({ state: "detached" });
+  assert.equal(await rowInputs(page, "11AM").first().inputValue(), "00");
+});
+
+for (const [label, order] of [
+  ["Mango antes", [mango, script]],
+  ["Mango después", [script, mango]],
+]) {
+  test(`compatible con Mango React 0.1.11 · ${label}`, async (t) => {
+    const page = await setup(t, { order });
+    const am = button(page, "11AM");
+    assert.equal(await am.count(), 1);
+    await am.click();
+    await page.getByText("Llenado · Tini Tiempos").waitFor();
+    assert.equal(await rowInputs(page, "11AM").first().inputValue(), "00");
+    assert.notEqual(
+      await rowInputs(page, "11AM")
+        .first()
+        .getAttribute("data-diarias-react-green"),
+      null,
+    );
+    assert.equal(
+      await rowInputs(page, "11AM")
+        .first()
+        .getAttribute("data-mango-react-visual"),
+      null,
+    );
+  });
+}
+
+test("fecha u horario incompatible, sin relleno y con movimiento reducido", async (t) => {
+  const page = await setup(t, {
+    html: tini("Lunes 26 de octubre"),
+    js: apostemos("2026-10-27T02:58:00Z"),
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const am = button(page, "11AM");
+  await am.click();
+  assert.equal(await am.getAttribute("aria-busy"), "true");
+  assert.equal(
+    await am.evaluate((el) => getComputedStyle(el, "::before").animationName),
+    "none",
+  );
+  await page.getByText("Sin resultado verificado para este sorteo.").waitFor();
+  assert.equal(await rowInputs(page, "11AM").first().inputValue(), "");
+  assert.equal(await page.locator("[data-diarias-react-green]").count(), 0);
+});
+
+test("cambiar de fecha durante la consulta cancela el llenado", async (t) => {
+  const page = await setup(t, { delay: 600 });
+  await button(page, "11AM").click();
+  await page.getByText("Consultando Tini Tiempos…").waitFor();
+  await page.evaluate(() => fx.setDate("26 oct 2026"));
+  await page
+    .getByText("Cambió la tabla. Pulsa Buscar y vuelve a intentar.")
+    .waitFor();
+  assert.equal(await rowInputs(page, "11AM").first().inputValue(), "");
+  assert.equal(await page.locator("[data-diarias-react-green]").count(), 0);
+});

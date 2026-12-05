@@ -138,6 +138,12 @@ export function installStyle(doc) {
   const style = doc.createElement("style");
   style.id = "mango-react-style";
   style.textContent =
-    'input[data-mango-react-visual="blue"]{background-color:#dbeafe!important;border-color:#3b82f6!important;color:#172554!important}input[data-mango-react-visual="green"]{background-color:#d4edda!important;border-color:#28a745!important;color:#14532d!important}';
+    'input[data-mango-react-visual="blue"]{background-color:#dbeafe!important;border-color:#3b82f6!important;color:#172554!important}input[data-mango-react-visual="green"]{background-color:#d4edda!important;border-color:#28a745!important;color:#14532d!important}' +
+    ".mango-salv{display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px 7px;margin-top:3px;font-size:.69rem}" +
+    ".mango-salv button{padding:2px 7px;border:1px solid #77b5a5;border-radius:6px;background:#edf7f4;color:#214d41;font-weight:600;cursor:pointer}" +
+    '.mango-salv button::before{content:"↓";margin-right:4px}.mango-salv button:hover:not(:disabled){background:#d7eee6}' +
+    ".mango-salv button:focus-visible{outline:2px solid #248574;outline-offset:2px}.mango-salv button:disabled{opacity:.55;cursor:default}" +
+    '.mango-salv [role="status"]{white-space:normal}.mango-salv [data-tone="success"]{color:var(--mango-salv-ok,#17634f)}.mango-salv [data-tone="warning"]{color:var(--mango-salv-warning,#80571c)}' +
+    ".dark .mango-salv{--mango-salv-ok:#91dbc4;--mango-salv-warning:#f4ce95}";
   (doc.head || doc.documentElement).append(style);
 }

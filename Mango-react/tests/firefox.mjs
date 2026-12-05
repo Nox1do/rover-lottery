@@ -270,6 +270,158 @@ async function waitingRuntime(r, rowConfig = {}) {
     .first()
     .waitFor();
 }
+function tiniSalv(heading = "Martes 27 de octubre") {
+  return `
+    <nav aria-label="Resultados por día">
+      <a href="/" aria-current="page">Hoy</a>
+      <a href="/resultados/2026-10-26/">Lun 26</a>
+    </nav>
+    <div class="results-head"><h2>${heading}</h2></div>
+    <div class="grid">
+      <article>
+        <h3>Nicaragua</h3>
+        <div class="draw-row"><span class="draw-time">11:00 AM</span><span class="ball">19</span></div>
+      </article>
+      <article>
+        <h3>El Salvador</h3>
+        <div class="draw-row"><span class="draw-time">11:00 AM</span><span class="ball">00</span></div>
+        <div class="draw-row"><span class="draw-time">6:00 PM</span><span class="ball">33</span></div>
+        <div class="draw-row"><span class="draw-time">9:00 PM</span><span class="pending">Pendiente</span></div>
+      </article>
+    </div>`;
+}
+function apostemosSalv(timestamp = "2026-10-28T02:58:00Z") {
+  const data = {
+    draw_info: {
+      10: {
+        last_known_result: { results: "08 ", drawdate: Date.parse(timestamp) },
+        display_strings: { es: { lastDrawPeriod: "09:00 p. m." } },
+      },
+    },
+    open_draws: { Diaria: [10] },
+  };
+  return `var drawinfofull='${JSON.stringify(data)}';\nvar LottoDrawInfoJS = JSON.parse(drawinfofull);`;
+}
+async function setupSalv(replies) {
+  const r = await setup({
+    overrides: {
+      REAL: {
+        abrev: "SALV-11AM",
+        nombre: "SALV 11AM",
+        segunda: "X",
+        tercera: "X",
+      },
+      "NY-AM": { abrev: "SALV-9PM", nombre: "SALV 9PM" },
+      "NY-BP": { abrev: "SALV-3PM", nombre: "SALV 3PM" },
+    },
+  });
+  r.state.rules = [];
+  await r.page.evaluate(({ tini, apostemos, delay }) => {
+    window.GM_getValue = (_key, fallback) => fallback;
+    window.GM_setValue = () => {};
+    window.GM_registerMenuCommand = () => {};
+    window.unsafeWindow = window;
+    window.exportFunction = (fn) => fn;
+    window.sourceRequests = [];
+    window.GM_xmlhttpRequest = (options) => {
+      const source = new URL(options.url).host;
+      sourceRequests.push(source);
+      const body = {
+        "tini.algorym.cloud": tini,
+        "ilottery.loto.sv": apostemos,
+      }[source];
+      if (body === undefined) throw Error("Unexpected source " + source);
+      setTimeout(
+        () =>
+          options.onload({
+            status: 200,
+            responseText: body,
+            finalUrl: options.url,
+          }),
+        delay || 0,
+      );
+    };
+  }, replies);
+  await r.page.addScriptTag({
+    content: await readFile("Mango-Rover-React.user.js", "utf8"),
+  });
+  await r.page.evaluate(() =>
+    Promise.all([
+      fetch("/api/loteria/resultadosLoteria2/dependientes", {
+        headers: { "X-Servidor": "1" },
+      }),
+      fetch("/api/loteria/resultadosLoteria2/revision?fecha=10/27/2026", {
+        headers: { "X-Servidor": "1" },
+      }),
+    ]),
+  );
+  await r.load();
+  await r.page.getByRole("button", { name: "Llenar SALV 11AM" }).waitFor();
+  return r;
+}
+test("SALV: un botón por fila, Tini prioritario, Apostemos de respaldo y sin publicar", async () => {
+  const r = await setupSalv({ tini: tiniSalv(), apostemos: apostemosSalv() });
+  try {
+    assert.equal(
+      await r.page.getByRole("button", { name: "Llenar SALV 3PM" }).count(),
+      0,
+    );
+    await r.page.getByRole("button", { name: "Llenar SALV 11AM" }).click();
+    await r.page.getByText("Llenado · Tini Tiempos").waitFor();
+    assert.deepEqual(await r.vals("SALV-11AM"), ["00", "X", "X", "", ""]);
+    assert.equal((await r.vals("SALV-9PM"))[0], "");
+    assert.deepEqual(await r.page.evaluate(() => sourceRequests), [
+      "tini.algorym.cloud",
+    ]);
+    await r.page.getByRole("button", { name: "Llenar SALV 9PM" }).click();
+    await r.page.getByText("Llenado · Apostemos").waitFor();
+    assert.deepEqual(await r.vals("SALV-9PM"), ["08", "", "", "", ""]);
+    assert.deepEqual(await r.page.evaluate(() => sourceRequests), [
+      "tini.algorym.cloud",
+      "tini.algorym.cloud",
+      "ilottery.loto.sv",
+    ]);
+    assert.equal((await r.vals("SALV-3PM"))[0], "");
+  } finally {
+    await r.close();
+  }
+});
+test("SALV: las dos fuentes con fecha u horario distinto dejan la fila intacta", async () => {
+  const r = await setupSalv({
+    tini: tiniSalv("Lunes 26 de octubre"),
+    apostemos: apostemosSalv("2026-10-27T02:58:00Z"),
+  });
+  try {
+    await r.page.getByRole("button", { name: "Llenar SALV 11AM" }).click();
+    await r.page
+      .getByText("Sin resultado verificado para este sorteo.")
+      .waitFor();
+    assert.deepEqual(await r.vals("SALV-11AM"), ["", "X", "X", "", ""]);
+  } finally {
+    await r.close();
+  }
+});
+test("SALV: cambiar la fecha durante la consulta impide el llenado", async () => {
+  const r = await setupSalv({
+    tini: tiniSalv(),
+    apostemos: apostemosSalv(),
+    delay: 500,
+  });
+  try {
+    await r.page.getByRole("button", { name: "Llenar SALV 11AM" }).click();
+    await r.page.getByText("Consultando Tini Tiempos…").waitFor();
+    await r.page.evaluate(() => fx.setDate("26 oct 2026"));
+    await r.page
+      .getByText("Cambió la tabla. Pulsa Buscar y vuelve a intentar.")
+      .waitFor();
+    assert.equal((await r.vals("SALV-11AM"))[0], "");
+    assert.deepEqual(await r.page.evaluate(() => sourceRequests), [
+      "tini.algorym.cloud",
+    ]);
+  } finally {
+    await r.close();
+  }
+});
 for (const reset of ["remote", "pause"])
   test(`reinicio ${reset}: RHOD-MD editada no pierde baseline ni bloquea el resto tras Buscar`, async () => {
     const r = await setup({

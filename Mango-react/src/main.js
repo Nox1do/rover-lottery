@@ -5,6 +5,7 @@ import { createDelivery } from "./delivery.js";
 import { createVisuals, installStyle } from "./visuals.js";
 import { nextDelay } from "./polling.js";
 import { uid } from "./helpers.js";
+import { createSalvButtons } from "./salv-buttons.js";
 const VERSION = __MANGO_VERSION__,
   KEYS = {
     token: "mango_react_token",
@@ -35,6 +36,12 @@ const central = createCentralAdapter(document, window, () => {
     }, 200);
 });
 const visuals = createVisuals(central);
+const salvButtons = createSalvButtons(
+  central,
+  document,
+  GM_xmlhttpRequest,
+  (html) => new DOMParser().parseFromString(html, "text/html"),
+);
 const api = createApi({
   getToken: token,
   request: (options) => GM_xmlhttpRequest(options),
@@ -114,9 +121,10 @@ async function poll(snap) {
       : null;
   // A native search invalidates this frame. Defer it throughout the fast
   // watch/delivery window, including activity hidden by a table filter.
-  if (delay === 120000) central.refreshIfSafe(snap);
+  if (delay === 120000 && !salvButtons.busy) central.refreshIfSafe(snap);
 }
 async function tick() {
+  salvButtons.sync();
   if (paused || !observing) return;
   const snap = central.snapshot();
   visuals.setContext(snap);

@@ -1,4 +1,4 @@
-# Mango/Rover React · 0.1.13
+# Mango/Rover React · 0.1.11
 
 Versión independiente para **Firefox + Tampermonkey**, en https://central.roversport.net/loteria/resultados/ver. Trabaja únicamente con **PRINCIPAL** y la fecha de hoy en **America/Santo_Domingo**. Conserva el contrato 1.0 del servicio Mango existente; no requiere instalar React ni modifica el Worker.
 
@@ -10,8 +10,6 @@ Versión independiente para **Firefox + Tampermonkey**, en https://central.rover
 4. Mango llena campos disponibles. Revisar y procesar normalmente en Central. **Mango nunca pulsa Procesar, confirma un diálogo ni publica resultados.**
 
 Las actualizaciones utilizan los archivos `.meta.js` y `.user.js` de esta carpeta. El antiguo Mango puede seguir instalado para la pantalla clásica; no coincide con el dominio de Central. Si se usa una copia modificada que también coincide con Central, desactivarla allí para evitar dos automatizaciones.
-
-En **SALV 11AM** y **SALV 9PM**, el ícono de recarga en la columna **Lotería** consulta Tini Tiempos y, si hace falta, Apostemos. El ícono gira durante la consulta y la casilla **1era** se resalta en verde durante dos segundos cuando Central retiene el número. El botón muestra la fuente y funciona sin configurar el token de Mango. Después se revisa y se publica desde Central. Apostemos devuelve el último sorteo, por lo que el respaldo requiere que la fecha y el horario correspondan a la fila.
 
 ## Comportamiento
 

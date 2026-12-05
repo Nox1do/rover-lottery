@@ -2,10 +2,9 @@ import { createCentralAdapter } from "./central.js";
 import { installNativeObserver } from "./native.js";
 import { createApi } from "./api.js";
 import { createDelivery } from "./delivery.js";
-import { createVisuals, FILL_HIGHLIGHT_MS, installStyle } from "./visuals.js";
+import { createVisuals, installStyle } from "./visuals.js";
 import { nextDelay } from "./polling.js";
 import { uid } from "./helpers.js";
-import { createSalvButtons } from "./salv-buttons.js";
 const VERSION = __MANGO_VERSION__,
   KEYS = {
     token: "mango_react_token",
@@ -36,14 +35,6 @@ const central = createCentralAdapter(document, window, () => {
     }, 200);
 });
 const visuals = createVisuals(central);
-const salvButtons = createSalvButtons(central, document, {
-  request: GM_xmlhttpRequest,
-  parseHtml: (html) => new DOMParser().parseFromString(html, "text/html"),
-  onFilled(code, snap) {
-    visuals.setContext(snap);
-    visuals.paint(code, ["primera"], "green", FILL_HIGHLIGHT_MS);
-  },
-});
 const api = createApi({
   getToken: token,
   request: (options) => GM_xmlhttpRequest(options),
@@ -123,21 +114,18 @@ async function poll(snap) {
       : null;
   // A native search invalidates this frame. Defer it throughout the fast
   // watch/delivery window, including activity hidden by a table filter.
-  if (delay === 120000 && !salvButtons.busy) central.refreshIfSafe(snap);
+  if (delay === 120000) central.refreshIfSafe(snap);
 }
 async function tick() {
-  salvButtons.sync();
-  if (!observing) return;
+  if (paused || !observing) return;
   const snap = central.snapshot();
   visuals.setContext(snap);
   if (!snap) {
     visuals.clearAll();
     return;
   }
-  if (paused || !token()) {
-    visuals.syncBlue([]);
-    if (!paused)
-      lastError = "Configura el token desde el menú de Tampermonkey.";
+  if (!token()) {
+    lastError = "Configura el token desde el menú de Tampermonkey.";
     return;
   }
   if (cache?.date === snap.date && cache.epoch === snap.epoch)

@@ -91,7 +91,6 @@ export function createCentralAdapter(doc, win, onChange = () => {}) {
             el,
             code,
             name,
-            lotteryCell: first,
             inputs,
             procCell: el.cells[t.headers.indexOf("PROC")],
           };

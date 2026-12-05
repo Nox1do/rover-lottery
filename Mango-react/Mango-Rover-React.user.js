@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Mango/Rover React
 // @namespace    https://github.com/Nox1do/rover-lottery/Mango-react
-// @version      0.1.12
+// @version      0.1.13
 // @description  Entrega Mango para Central React: PRINCIPAL, fecha verificada, edición segura y confirmación persistida.
 // @match        https://central.roversport.net/*
 // @connect      rover-lottery-api.loteriasrovers.workers.dev
@@ -1161,6 +1161,140 @@
     };
   }
 
+  // src/visuals.js
+  var FILL_HIGHLIGHT_MS = 2e3;
+  function createVisuals(central2) {
+    const timers = /* @__PURE__ */ new Map(), tracked = /* @__PURE__ */ new Set(), greens = /* @__PURE__ */ new Map(), owners = /* @__PURE__ */ new WeakMap();
+    let scope = null;
+    const key = (code, name) => JSON.stringify([code, name]);
+    function remove(input) {
+      clearTimeout(timers.get(input));
+      timers.delete(input);
+      tracked.delete(input);
+      owners.delete(input);
+      input.removeAttribute("data-mango-react-visual");
+    }
+    function dropGreen(id, receipt) {
+      clearTimeout(receipt.timer);
+      greens.delete(id);
+      if (receipt.node && owners.get(receipt.node) === receipt)
+        remove(receipt.node);
+    }
+    function mountGreen(id, receipt, row) {
+      const input = row?.inputs[receipt.name];
+      if (receipt.node !== input) {
+        if (receipt.node && owners.get(receipt.node) === receipt)
+          remove(receipt.node);
+        receipt.node = null;
+      }
+      if (Date.now() >= receipt.until) {
+        dropGreen(id, receipt);
+        return;
+      }
+      if (!row || !input || input.isConnected === false) return;
+      if (row.processed !== false || central2.isDirty?.(receipt.code) || input.value !== receipt.value) {
+        dropGreen(id, receipt);
+        return;
+      }
+      receipt.node = input;
+      owners.set(input, receipt);
+      tracked.add(input);
+      if (input.dataset.mangoReactVisual !== "green")
+        input.setAttribute("data-mango-react-visual", "green");
+    }
+    function clear(code, state) {
+      if (!state || state === "green") {
+        for (const [id, receipt] of greens)
+          if (receipt.code === code) dropGreen(id, receipt);
+      }
+      const row = central2.find(code);
+      if (!row) return;
+      for (const input of Object.values(row.inputs))
+        if (!state || input.dataset.mangoReactVisual === state) remove(input);
+    }
+    function paint(code, names, state, duration = 0) {
+      const row = central2.find(code);
+      if (!row) return;
+      for (const name of names) {
+        const input = row.inputs[name];
+        if (!input) continue;
+        if (state === "blue" && input.dataset.mangoReactVisual === "green")
+          continue;
+        if (state === "green") {
+          const id = key(code, name), old = greens.get(id);
+          if (old) dropGreen(id, old);
+          const receipt = {
+            code,
+            name,
+            value: input.value,
+            until: duration ? Date.now() + duration : Infinity,
+            node: null,
+            timer: null
+          };
+          greens.set(id, receipt);
+          if (duration)
+            receipt.timer = setTimeout(() => {
+              if (greens.get(id) === receipt) dropGreen(id, receipt);
+            }, duration);
+          mountGreen(id, receipt, row);
+        } else {
+          clearTimeout(timers.get(input));
+          tracked.add(input);
+          input.setAttribute("data-mango-react-visual", state);
+          if (duration)
+            timers.set(
+              input,
+              setTimeout(() => remove(input), duration)
+            );
+        }
+      }
+    }
+    function syncBlue(plans) {
+      for (const input of tracked) if (input.isConnected === false) remove(input);
+      for (const [id, receipt] of greens)
+        mountGreen(id, receipt, central2.find(receipt.code));
+      const waiting = /* @__PURE__ */ new Set();
+      for (const { code, names } of plans) {
+        const row = central2.find(code);
+        if (!row) continue;
+        for (const name of names)
+          if (row.inputs[name]) waiting.add(row.inputs[name]);
+      }
+      for (const input of tracked)
+        if (input.dataset.mangoReactVisual === "blue" && !waiting.has(input))
+          remove(input);
+      for (const input of waiting) {
+        if (["blue", "green"].includes(input.dataset.mangoReactVisual)) continue;
+        tracked.add(input);
+        input.setAttribute("data-mango-react-visual", "blue");
+      }
+    }
+    function clearAll() {
+      for (const [id, receipt] of greens) dropGreen(id, receipt);
+      for (const input of tracked) remove(input);
+    }
+    function setContext(context) {
+      const next = context ? JSON.stringify([
+        context.epoch,
+        context.date,
+        context.server,
+        context.serverId ?? ""
+      ]) : null;
+      if (next !== scope) {
+        clearAll();
+        scope = next;
+      }
+    }
+    return { paint, clear, clearAll, syncBlue, setContext };
+  }
+  function installStyle(doc) {
+    if (doc.getElementById("mango-react-style")) return;
+    const style = doc.createElement("style");
+    style.id = "mango-react-style";
+    style.textContent = 'input[data-mango-react-visual="blue"]{background-color:#dbeafe!important;border-color:#3b82f6!important;color:#172554!important}input[data-mango-react-visual="green"]{background-color:#d4edda!important;border-color:#28a745!important;color:#14532d!important}.mango-salv{display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px 7px;margin-top:3px;font-size:.69rem}.mango-salv button{display:inline-grid;place-items:center;width:1.65rem;height:1.65rem;padding:0;border:1px solid #77b5a5;border-radius:6px;background:#edf7f4;color:#214d41;cursor:pointer}.mango-salv button::before{content:"\u21BB";display:block;font:600 1rem/1 system-ui,sans-serif}.mango-salv button:hover:not(:disabled){background:#d7eee6}.mango-salv button[aria-busy="true"]{cursor:progress}.mango-salv button[aria-busy="true"]::before{animation:mango-salv-spin .7s linear infinite}@keyframes mango-salv-spin{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){.mango-salv button[aria-busy="true"]::before{animation:none}}.mango-salv button:focus-visible{outline:2px solid #248574;outline-offset:2px}.mango-salv button:disabled{opacity:.55;cursor:default}.mango-salv [role="status"]{white-space:normal}.mango-salv [data-tone="success"]{color:var(--mango-salv-ok,#17634f)}.mango-salv [data-tone="warning"]{color:var(--mango-salv-warning,#80571c)}.dark .mango-salv{--mango-salv-ok:#91dbc4;--mango-salv-warning:#f4ce95}';
+    (doc.head || doc.documentElement).append(style);
+  }
+
   // src/delivery.js
   function createDelivery({
     central: central2,
@@ -1298,7 +1432,7 @@
         Object.keys(expected).map((k) => [k, after.fields[k]])
       );
       painted.set(code, { date: snap.date, fields: observed });
-      visuals2.paint(code, Object.keys(expected), "green", 2e3);
+      visuals2.paint(code, Object.keys(expected), "green", FILL_HIGHLIGHT_MS);
       await api2.post("/v1/mango/rows/presented", {
         operation_id: operation.operation_id,
         revision: operation.revision,
@@ -1486,139 +1620,6 @@
     };
   }
 
-  // src/visuals.js
-  function createVisuals(central2) {
-    const timers = /* @__PURE__ */ new Map(), tracked = /* @__PURE__ */ new Set(), greens = /* @__PURE__ */ new Map(), owners = /* @__PURE__ */ new WeakMap();
-    let scope = null;
-    const key = (code, name) => JSON.stringify([code, name]);
-    function remove(input) {
-      clearTimeout(timers.get(input));
-      timers.delete(input);
-      tracked.delete(input);
-      owners.delete(input);
-      input.removeAttribute("data-mango-react-visual");
-    }
-    function dropGreen(id, receipt) {
-      clearTimeout(receipt.timer);
-      greens.delete(id);
-      if (receipt.node && owners.get(receipt.node) === receipt)
-        remove(receipt.node);
-    }
-    function mountGreen(id, receipt, row) {
-      const input = row?.inputs[receipt.name];
-      if (receipt.node !== input) {
-        if (receipt.node && owners.get(receipt.node) === receipt)
-          remove(receipt.node);
-        receipt.node = null;
-      }
-      if (Date.now() >= receipt.until) {
-        dropGreen(id, receipt);
-        return;
-      }
-      if (!row || !input || input.isConnected === false) return;
-      if (row.processed !== false || central2.isDirty?.(receipt.code) || input.value !== receipt.value) {
-        dropGreen(id, receipt);
-        return;
-      }
-      receipt.node = input;
-      owners.set(input, receipt);
-      tracked.add(input);
-      if (input.dataset.mangoReactVisual !== "green")
-        input.setAttribute("data-mango-react-visual", "green");
-    }
-    function clear(code, state) {
-      if (!state || state === "green") {
-        for (const [id, receipt] of greens)
-          if (receipt.code === code) dropGreen(id, receipt);
-      }
-      const row = central2.find(code);
-      if (!row) return;
-      for (const input of Object.values(row.inputs))
-        if (!state || input.dataset.mangoReactVisual === state) remove(input);
-    }
-    function paint(code, names, state, duration = 0) {
-      const row = central2.find(code);
-      if (!row) return;
-      for (const name of names) {
-        const input = row.inputs[name];
-        if (!input) continue;
-        if (state === "blue" && input.dataset.mangoReactVisual === "green")
-          continue;
-        if (state === "green") {
-          const id = key(code, name), old = greens.get(id);
-          if (old) dropGreen(id, old);
-          const receipt = {
-            code,
-            name,
-            value: input.value,
-            until: duration ? Date.now() + duration : Infinity,
-            node: null,
-            timer: null
-          };
-          greens.set(id, receipt);
-          if (duration)
-            receipt.timer = setTimeout(() => {
-              if (greens.get(id) === receipt) dropGreen(id, receipt);
-            }, duration);
-          mountGreen(id, receipt, row);
-        } else {
-          clearTimeout(timers.get(input));
-          tracked.add(input);
-          input.setAttribute("data-mango-react-visual", state);
-          if (duration)
-            timers.set(
-              input,
-              setTimeout(() => remove(input), duration)
-            );
-        }
-      }
-    }
-    function syncBlue(plans) {
-      for (const input of tracked) if (input.isConnected === false) remove(input);
-      for (const [id, receipt] of greens)
-        mountGreen(id, receipt, central2.find(receipt.code));
-      const waiting = /* @__PURE__ */ new Set();
-      for (const { code, names } of plans) {
-        const row = central2.find(code);
-        if (!row) continue;
-        for (const name of names)
-          if (row.inputs[name]) waiting.add(row.inputs[name]);
-      }
-      for (const input of tracked)
-        if (input.dataset.mangoReactVisual === "blue" && !waiting.has(input))
-          remove(input);
-      for (const input of waiting) {
-        if (["blue", "green"].includes(input.dataset.mangoReactVisual)) continue;
-        tracked.add(input);
-        input.setAttribute("data-mango-react-visual", "blue");
-      }
-    }
-    function clearAll() {
-      for (const [id, receipt] of greens) dropGreen(id, receipt);
-      for (const input of tracked) remove(input);
-    }
-    function setContext(context) {
-      const next = context ? JSON.stringify([
-        context.epoch,
-        context.date,
-        context.server,
-        context.serverId ?? ""
-      ]) : null;
-      if (next !== scope) {
-        clearAll();
-        scope = next;
-      }
-    }
-    return { paint, clear, clearAll, syncBlue, setContext };
-  }
-  function installStyle(doc) {
-    if (doc.getElementById("mango-react-style")) return;
-    const style = doc.createElement("style");
-    style.id = "mango-react-style";
-    style.textContent = 'input[data-mango-react-visual="blue"]{background-color:#dbeafe!important;border-color:#3b82f6!important;color:#172554!important}input[data-mango-react-visual="green"]{background-color:#d4edda!important;border-color:#28a745!important;color:#14532d!important}.mango-salv{display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px 7px;margin-top:3px;font-size:.69rem}.mango-salv button{padding:2px 7px;border:1px solid #77b5a5;border-radius:6px;background:#edf7f4;color:#214d41;font-weight:600;cursor:pointer}.mango-salv button::before{content:"\u2193";margin-right:4px}.mango-salv button:hover:not(:disabled){background:#d7eee6}.mango-salv button:focus-visible{outline:2px solid #248574;outline-offset:2px}.mango-salv button:disabled{opacity:.55;cursor:default}.mango-salv [role="status"]{white-space:normal}.mango-salv [data-tone="success"]{color:var(--mango-salv-ok,#17634f)}.mango-salv [data-tone="warning"]{color:var(--mango-salv-warning,#80571c)}.dark .mango-salv{--mango-salv-ok:#91dbc4;--mango-salv-warning:#f4ce95}';
-    (doc.head || doc.documentElement).append(style);
-  }
-
   // src/salv-sources.js
   var TINI = "https://tini.algorym.cloud";
   var APOSTEMOS = "https://ilottery.loto.sv/websales/index.php?action=drawinfo";
@@ -1756,7 +1757,7 @@
   }
 
   // src/salv-buttons.js
-  function createSalvButtons(central2, doc, request, parseHtml) {
+  function createSalvButtons(central2, doc, { request, parseHtml, onFilled }) {
     const buttons = /* @__PURE__ */ new Map();
     const pending = /* @__PURE__ */ new Set();
     const feedback = /* @__PURE__ */ new Map();
@@ -1797,6 +1798,10 @@
         }
         const expected = { primera: result.value };
         const filled = await central2.fill(code, expected, snap);
+        if (filled) {
+          central2.assert(snap);
+          onFilled(code, snap);
+        }
         display(
           code,
           filled ? `Llenado \xB7 ${result.source}` : "Revisa la fila antes de volver a intentar.",
@@ -1831,9 +1836,8 @@
           container.className = "mango-salv";
           const button = doc.createElement("button");
           button.type = "button";
-          button.textContent = "Llenar";
           button.setAttribute("aria-label", `Llenar ${draw.name}`);
-          button.title = "Tini Tiempos \xB7 respaldo Apostemos";
+          button.title = `Llenar ${draw.name} \xB7 Tini Tiempos / Apostemos`;
           button.addEventListener("click", () => void fillRow(code));
           const status = doc.createElement("span");
           status.setAttribute("role", "status");
@@ -1843,6 +1847,9 @@
           buttons.set(code, ui);
         }
         const processing = pending.has(code);
+        const busy2 = String(processing);
+        if (ui.button.getAttribute("aria-busy") !== busy2)
+          ui.button.setAttribute("aria-busy", busy2);
         const disabled = processing || row.processed !== false;
         if (ui.button.disabled !== disabled) ui.button.disabled = disabled;
         let state = feedback.get(code);
@@ -1865,7 +1872,7 @@
   }
 
   // src/main.js
-  var VERSION = "0.1.12";
+  var VERSION = "0.1.13";
   var KEYS = {
     token: "mango_react_token",
     client: "mango_react_client",
@@ -1895,12 +1902,14 @@
       }, 200);
   });
   var visuals = createVisuals(central);
-  var salvButtons = createSalvButtons(
-    central,
-    document,
-    GM_xmlhttpRequest,
-    (html) => new DOMParser().parseFromString(html, "text/html")
-  );
+  var salvButtons = createSalvButtons(central, document, {
+    request: GM_xmlhttpRequest,
+    parseHtml: (html) => new DOMParser().parseFromString(html, "text/html"),
+    onFilled(code, snap) {
+      visuals.setContext(snap);
+      visuals.paint(code, ["primera"], "green", FILL_HIGHLIGHT_MS);
+    }
+  });
   var api = createApi({
     getToken: token,
     request: (options) => GM_xmlhttpRequest(options),
@@ -1959,15 +1968,17 @@
   }
   async function tick() {
     salvButtons.sync();
-    if (paused || !observing) return;
+    if (!observing) return;
     const snap = central.snapshot();
     visuals.setContext(snap);
     if (!snap) {
       visuals.clearAll();
       return;
     }
-    if (!token()) {
-      lastError = "Configura el token desde el men\xFA de Tampermonkey.";
+    if (paused || !token()) {
+      visuals.syncBlue([]);
+      if (!paused)
+        lastError = "Configura el token desde el men\xFA de Tampermonkey.";
       return;
     }
     if (cache?.date === snap.date && cache.epoch === snap.epoch)

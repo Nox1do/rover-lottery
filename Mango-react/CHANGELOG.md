@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.1.13
+
+- Los botones de SALV muestran un ícono de recarga que gira durante la consulta. **1era** usa el resaltado verde de dos segundos de Mango React cuando Central retiene el resultado, incluso sin token.
+
 ## 0.1.12
 
 - Añade **Llenar** a las filas SALV 11AM y SALV 9PM. Usa Tini Tiempos y Apostemos como respaldo, valida la fecha y la sesión de La Diaria y llena el primer premio mediante el adaptador de Central. La revisión y la publicación permanecen a cargo del operador.

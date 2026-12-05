@@ -359,22 +359,56 @@ async function setupSalv(replies) {
   await r.page.getByRole("button", { name: "Llenar SALV 11AM" }).waitFor();
   return r;
 }
-test("SALV: un botón por fila, Tini prioritario, Apostemos de respaldo y sin publicar", async () => {
-  const r = await setupSalv({ tini: tiniSalv(), apostemos: apostemosSalv() });
+test("SALV: icono por fila, animación durante la consulta y verde al llenar", async () => {
+  const r = await setupSalv({
+    tini: tiniSalv(),
+    apostemos: apostemosSalv(),
+    delay: 500,
+  });
   try {
+    const am = r.page.getByRole("button", { name: "Llenar SALV 11AM" });
+    const pm = r.page.getByRole("button", { name: "Llenar SALV 9PM" });
+    const amGreen = r.page.locator(
+      'tr[data-code="SALV-11AM"] input[data-mango-react-visual="green"]',
+    );
+    const pmGreen = r.page.locator(
+      'tr[data-code="SALV-9PM"] input[data-mango-react-visual="green"]',
+    );
+    const animation = (button) =>
+      button.evaluate((el) => getComputedStyle(el, "::before").animationName);
     assert.equal(
       await r.page.getByRole("button", { name: "Llenar SALV 3PM" }).count(),
       0,
     );
-    await r.page.getByRole("button", { name: "Llenar SALV 11AM" }).click();
+    assert.equal(await am.textContent(), "");
+    assert.equal(await animation(am), "none");
+    await am.click();
+    await r.page.getByText("Consultando Tini Tiempos…").waitFor();
+    assert.equal(await am.getAttribute("aria-busy"), "true");
+    assert.equal(await am.isDisabled(), true);
+    assert.equal(await animation(am), "mango-salv-spin");
+    assert.equal(await animation(pm), "none");
+    assert.equal(await amGreen.count(), 0);
     await r.page.getByText("Llenado · Tini Tiempos").waitFor();
+    assert.equal(await am.getAttribute("aria-busy"), "false");
+    assert.equal(await animation(am), "none");
+    await amGreen.waitFor();
+    assert.equal(await amGreen.count(), 1);
+    assert.equal(
+      await amGreen.evaluate((el) => getComputedStyle(el).backgroundColor),
+      "rgb(212, 237, 218)",
+    );
     assert.deepEqual(await r.vals("SALV-11AM"), ["00", "X", "X", "", ""]);
     assert.equal((await r.vals("SALV-9PM"))[0], "");
     assert.deepEqual(await r.page.evaluate(() => sourceRequests), [
       "tini.algorym.cloud",
     ]);
-    await r.page.getByRole("button", { name: "Llenar SALV 9PM" }).click();
+    await pm.click();
+    await r.page.getByText("Consultando Apostemos…").waitFor();
+    assert.equal(await animation(pm), "mango-salv-spin");
     await r.page.getByText("Llenado · Apostemos").waitFor();
+    assert.equal(await pm.getAttribute("aria-busy"), "false");
+    await pmGreen.waitFor();
     assert.deepEqual(await r.vals("SALV-9PM"), ["08", "", "", "", ""]);
     assert.deepEqual(await r.page.evaluate(() => sourceRequests), [
       "tini.algorym.cloud",
@@ -382,6 +416,9 @@ test("SALV: un botón por fila, Tini prioritario, Apostemos de respaldo y sin pu
       "ilottery.loto.sv",
     ]);
     assert.equal((await r.vals("SALV-3PM"))[0], "");
+    await amGreen.waitFor({ state: "detached", timeout: 3300 });
+    await pmGreen.waitFor({ state: "detached", timeout: 3300 });
+    assert.equal((await r.vals("SALV-9PM"))[0], "08");
   } finally {
     await r.close();
   }
@@ -390,13 +427,29 @@ test("SALV: las dos fuentes con fecha u horario distinto dejan la fila intacta",
   const r = await setupSalv({
     tini: tiniSalv("Lunes 26 de octubre"),
     apostemos: apostemosSalv("2026-10-27T02:58:00Z"),
+    delay: 500,
   });
   try {
-    await r.page.getByRole("button", { name: "Llenar SALV 11AM" }).click();
+    const button = r.page.getByRole("button", { name: "Llenar SALV 11AM" });
+    await r.page.emulateMedia({ reducedMotion: "reduce" });
+    await button.click();
+    await r.page.getByText("Consultando Tini Tiempos…").waitFor();
+    assert.equal(await button.getAttribute("aria-busy"), "true");
+    assert.equal(
+      await button.evaluate(
+        (el) => getComputedStyle(el, "::before").animationName,
+      ),
+      "none",
+    );
     await r.page
       .getByText("Sin resultado verificado para este sorteo.")
       .waitFor();
     assert.deepEqual(await r.vals("SALV-11AM"), ["", "X", "X", "", ""]);
+    assert.equal(await button.getAttribute("aria-busy"), "false");
+    assert.equal(
+      await r.page.locator('[data-mango-react-visual="green"]').count(),
+      0,
+    );
   } finally {
     await r.close();
   }
@@ -415,6 +468,10 @@ test("SALV: cambiar la fecha durante la consulta impide el llenado", async () =>
       .getByText("Cambió la tabla. Pulsa Buscar y vuelve a intentar.")
       .waitFor();
     assert.equal((await r.vals("SALV-11AM"))[0], "");
+    assert.equal(
+      await r.page.locator('[data-mango-react-visual="green"]').count(),
+      0,
+    );
     assert.deepEqual(await r.page.evaluate(() => sourceRequests), [
       "tini.algorym.cloud",
     ]);

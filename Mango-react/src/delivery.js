@@ -7,6 +7,7 @@ import {
   validExpected,
   sleep,
 } from "./helpers.js";
+import { FILL_HIGHLIGHT_MS } from "./visuals.js";
 export function createDelivery({
   central,
   api,
@@ -201,7 +202,7 @@ export function createDelivery({
       Object.keys(expected).map((k) => [k, after.fields[k]]),
     );
     painted.set(code, { date: snap.date, fields: observed });
-    visuals.paint(code, Object.keys(expected), "green", 2000);
+    visuals.paint(code, Object.keys(expected), "green", FILL_HIGHLIGHT_MS);
     await api.post("/v1/mango/rows/presented", {
       operation_id: operation.operation_id,
       revision: operation.revision,

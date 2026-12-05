@@ -1,7 +1,11 @@
 import { normalizeLabel } from "./helpers.js";
 import { lookupSalv, SALV_DRAWS } from "./salv-sources.js";
 
-export function createSalvButtons(central, doc, request, parseHtml) {
+export function createSalvButtons(
+  central,
+  doc,
+  { request, parseHtml, onFilled },
+) {
   const buttons = new Map();
   const pending = new Set();
   const feedback = new Map();
@@ -46,6 +50,10 @@ export function createSalvButtons(central, doc, request, parseHtml) {
       // The fill adapter checks permissions, edits, native conflicts and the
       // values React retains. The existing publish action stays with the user.
       const filled = await central.fill(code, expected, snap);
+      if (filled) {
+        central.assert(snap);
+        onFilled(code, snap);
+      }
       display(
         code,
         filled
@@ -85,9 +93,8 @@ export function createSalvButtons(central, doc, request, parseHtml) {
         container.className = "mango-salv";
         const button = doc.createElement("button");
         button.type = "button";
-        button.textContent = "Llenar";
         button.setAttribute("aria-label", `Llenar ${draw.name}`);
-        button.title = "Tini Tiempos · respaldo Apostemos";
+        button.title = `Llenar ${draw.name} · Tini Tiempos / Apostemos`;
         button.addEventListener("click", () => void fillRow(code));
         const status = doc.createElement("span");
         status.setAttribute("role", "status");
@@ -97,6 +104,9 @@ export function createSalvButtons(central, doc, request, parseHtml) {
         buttons.set(code, ui);
       }
       const processing = pending.has(code);
+      const busy = String(processing);
+      if (ui.button.getAttribute("aria-busy") !== busy)
+        ui.button.setAttribute("aria-busy", busy);
       const disabled = processing || row.processed !== false;
       if (ui.button.disabled !== disabled) ui.button.disabled = disabled;
       let state = feedback.get(code);

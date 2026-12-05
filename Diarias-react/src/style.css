@@ -1,14 +1,29 @@
+div:has(> [data-slot="badge"] + .diarias-react) {
+  display: grid;
+  grid-template-columns: max-content minmax(2.05rem, 1fr);
+  align-items: center;
+}
+
+div:has(> [data-slot="badge"] + .diarias-react) > .font-medium {
+  grid-column: 1 / -1;
+}
+
 .diarias-react {
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 7px;
-  margin-top: 3px;
+  gap: 7px;
+  margin-inline-start: 6px;
+  vertical-align: middle;
   font-size: 0.69rem;
+}
+
+[data-slot="badge"]:has(+ .diarias-react) {
+  vertical-align: middle;
 }
 
 .diarias-react button {
   display: inline-grid;
+  flex: none;
   place-items: center;
   width: 1.65rem;
   height: 1.65rem;
@@ -59,6 +74,7 @@
 }
 
 .diarias-react [role="status"] {
+  overflow-wrap: anywhere;
   white-space: normal;
 }
 .diarias-react [data-tone="success"] {

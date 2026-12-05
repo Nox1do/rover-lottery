@@ -93,23 +93,20 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
     const snap = active ? central.snapshot() : null;
     for (const [code, draw] of Object.entries(SALV_DRAWS)) {
       const row = active ? central.find(code) : null;
-      const lotteryCell =
+      const badge =
         row &&
-        [...row.el.cells].find(
-          (cell) =>
-            cell.querySelector('[data-slot="badge"]')?.textContent.trim() ===
-            code,
+        [...row.el.querySelectorAll('[data-slot="badge"]')].find(
+          (element) => element.textContent.trim() === code,
         );
       let ui = buttons.get(code);
-      if (!lotteryCell || normalizeLabel(row.name) !== draw.name) {
+      if (!badge || normalizeLabel(row.name) !== draw.name) {
         highlight(code);
         ui?.container.remove();
         buttons.delete(code);
         if (!active) feedback.delete(code);
         continue;
       }
-      if (ui?.container.parentElement !== lotteryCell) {
-        ui?.container.remove();
+      if (!ui) {
         const container = doc.createElement("span");
         container.className = "diarias-react";
         const button = doc.createElement("button");
@@ -120,10 +117,10 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
         const status = doc.createElement("span");
         status.setAttribute("role", "status");
         container.append(button, status);
-        lotteryCell.append(container);
         ui = { container, button, status };
         buttons.set(code, ui);
       }
+      if (badge.nextElementSibling !== ui.container) badge.after(ui.container);
       const processing = pending.has(code);
       const busy = String(processing);
       if (ui.button.getAttribute("aria-busy") !== busy)

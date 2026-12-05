@@ -11,9 +11,11 @@ const mango = await readFile(
   "../Mango-react/Mango-Rover-React.user.js",
   "utf8",
 );
-const fixtureSource = await readFile(
-  "../Mango-react/tests/fixture.jsx",
-  "utf8",
+const fixtureSource = (
+  await readFile("../Mango-react/tests/fixture.jsx", "utf8")
+).replace(
+  /(<div className="font-medium">\{r\.nombre\}<\/div>\s*<span data-slot="badge">\{r\.abrev\}<\/span>)/,
+  '<div className="cursor-default">$1</div>',
 );
 const fixture = (
   await build({
@@ -175,7 +177,7 @@ const rowInputs = (page, draw) =>
 test("instalación propia, consultas prioritarias y animación por sorteo", async (t) => {
   const page = await setup(t, { holdApostemos: true });
   assert.match(script, /^\/\/ @name +Diarias React$/m);
-  assert.match(script, /^\/\/ @version +0\.0\.1$/m);
+  assert.match(script, /^\/\/ @version +0\.0\.2$/m);
   assert.doesNotMatch(
     script,
     /GM_getValue|mango_react_token|loteriasrovers\.workers\.dev/,
@@ -189,6 +191,34 @@ test("instalación propia, consultas prioritarias y animación por sorteo", asyn
     control.evaluate((el) => getComputedStyle(el, "::before").animationName);
   assert.equal(await button(page, "3PM").count(), 0);
   assert.equal(await am.textContent(), "");
+  for (const [draw, control] of [
+    ["11AM", am],
+    ["9PM", pm],
+  ]) {
+    const layout = await control.evaluate((el) => {
+      const group = el.parentElement;
+      const badge = group.previousElementSibling;
+      if (badge?.dataset.slot !== "badge") return null;
+      const name = badge.previousElementSibling;
+      const buttonBox = el.getBoundingClientRect();
+      const badgeBox = badge.getBoundingClientRect();
+      return {
+        code: badge.textContent.trim(),
+        wrapped: group.parentElement.classList.contains("cursor-default"),
+        onRight: buttonBox.left >= badgeBox.right,
+        sameLine:
+          buttonBox.top < badgeBox.bottom && buttonBox.bottom > badgeBox.top,
+        belowName: buttonBox.top >= name.getBoundingClientRect().bottom,
+      };
+    });
+    assert.deepEqual(layout, {
+      code: `SALV-${draw}`,
+      wrapped: true,
+      onRight: true,
+      sameLine: true,
+      belowName: true,
+    });
+  }
   await am.click();
   assert.equal(await am.getAttribute("aria-busy"), "true");
   assert.equal(await animation(am), "diarias-react-spin");

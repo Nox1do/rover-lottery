@@ -18,9 +18,9 @@ assert.equal(legacy.version, '0.6.7');
 const expectedCatalog = legacy.lotteries.map(config => config.id === 'wa-night'
   ? { ...config, nombreMenu: '🇺🇸 Washington 8PM' }
   : config);
-assert.deepEqual(JSON.parse(JSON.stringify(api.LOTERIAS)).map(({ codigo, ...config }) => config), expectedCatalog, 'Conservar las 75 loterías, fuentes, sorteos, URLs y orden del script anterior');
-assert.equal(api.LOTERIAS.length, 75);
-assert.equal(new Set(api.LOTERIAS.map(c => c.codigo)).size, 75);
+assert.deepEqual(JSON.parse(JSON.stringify(api.LOTERIAS)).filter(c => c.id !== 'wv-pm').map(({ codigo, ...config }) => config), expectedCatalog, 'Conservar las 75 loterías anteriores y su orden');
+assert.equal(api.LOTERIAS.length, 76);
+assert.equal(new Set(api.LOTERIAS.map(c => c.codigo)).size, 76);
 assert.ok(api.LOTERIAS.every(c => c.codigo && c.nombreFila && api.PROVIDERS[c.fuente]));
 const wa = api.LOTERIAS.find(c => c.id === 'wa-night');
 assert.equal(wa.codigo, 'WST-NG'); assert.equal(wa.url4, null);
@@ -40,4 +40,4 @@ for (const [game, digits, expected] of [['pick3',3,'027'],['pick4',4,'0987']]) {
 const result = api.parseLotteryUSA(fixture('wa-pick3.html'), new Date(2026,9,12), wa, true, 'P3');
 assert.equal(result.p3, '035'); assert.equal(result.p4, null);
 dom.window.close();
-console.log('PASS proveedores: 75 identidades, orden, fecha estricta, Georgia, Illinois y Washington con respuestas oficiales');
+console.log('PASS proveedores: 76 identidades, paridad del catálogo original, fecha estricta y parsers');

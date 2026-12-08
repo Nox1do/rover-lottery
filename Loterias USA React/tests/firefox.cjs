@@ -21,6 +21,7 @@ async function setup({ mode = '', date = '24 oct 2026', viewport, hasTouch = fal
     if (request.url().includes('/api/')) requests.push(request.url());
   });
   await page.addInitScript(rows => window.fixtureRowCount = rows, rows);
+  if (mode === 'west-virginia') await page.addInitScript(() => { window.fixtureWestVirginia = true; });
   await page.goto(origin + '/loteria/resultados/ver', { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => typeof window.fixtureDate === 'function');
   if (date !== '24 oct 2026') await page.evaluate(date => window.fixtureDate(date), date);
@@ -47,6 +48,13 @@ async function setup({ mode = '', date = '24 oct 2026', viewport, hasTouch = fal
           const is3 = game === 'CASH 3';
           const draws = ['MIDDAY', 'NIGHT'].map((name, i) => ({ id: i + 1, gameName: game, name, status: 'CLOSED', drawTime: Date.parse('2026-10-24T17:00:00Z'), results: [{ drawType: 'Regular', primary: (is3 ? '027' : '0987').split('') }] }));
           return options.onload({ status: 200, responseText: JSON.stringify({ draws }) });
+        }
+        if (mode === 'west-virginia' && url.hostname === 'www.lotteryusa.com') {
+          const results = { '/west-virginia/daily-3/': '921', '/west-virginia/daily-4/': '0153' };
+          const digits = results[url.pathname];
+          if (!digits) return options.onerror();
+          const balls = [...digits].map(digit => `<i class="c-ball">${digit}</i>`).join('');
+          return options.onload({ status: 200, responseText: `<table><tr><td><time>Saturday, Dec 5, 2026</time></td><td>${balls}</td></tr></table>` });
         }
         if (url.hostname === 'www.lotteryusa.com') return options.onload({ status: 200, responseText: '<table><tbody><tr><td><time>Saturday, Oct 24, 2026</time></td><td><i class="c-ball">0</i><i class="c-ball">3</i><i class="c-ball">5</i></td></tr></tbody></table>' });
         options.onerror();
@@ -121,10 +129,10 @@ test('QA móvil: fallo de red sin inputs no se confunde con llenado lento', asyn
   } finally { await r.close(); }
 });
 
-test('Barra nativa independiente: 75 botones, versión y categoría', async () => {
+test('Barra nativa independiente: 76 botones, versión y categoría', async () => {
   const r = await setup(); try {
     assert.equal(await r.page.locator('#rlur-context').count(), 0, 'El pie no debe ocupar espacio para mensajes');
-    assert.equal(await r.page.locator('[data-lottery-id]').count(), 75);
+    assert.equal(await r.page.locator('[data-lottery-id]').count(), 76);
     assert.equal(await r.page.locator('.rlur-version').count(), 0);
     assert.equal(await r.page.locator('#rlur-search').getAttribute('placeholder'), 'Buscar · v' + require('../metadata.json').version);
     assert.equal(await r.page.locator('[data-lottery-id="wa-night"]').isVisible(), false);
@@ -771,6 +779,23 @@ test('Solo Pick 3: Washington estado no toca Pick 4 ni D.C.', async () => {
     await r.page.locator('[data-category="NOCHE"]').click(); await r.click('wa-night');
     assert.deepEqual(await r.values('WST-NG'), ['35', '11', '22', '035', '1122']);
     assert.deepEqual(await r.values('DC-NG'), Array(5).fill(''));
+  } finally { await r.close(); }
+});
+test('West Virginia: posición en Noche y ambos picks en WEST-VIRGINIA', async () => {
+  const r = await setup({ mode: 'west-virginia', date: '5 dic 2026' }); try {
+    const button = r.page.locator('[data-lottery-id="wv-pm"]');
+    assert.equal(await button.count(), 1);
+    assert.equal(await button.isVisible(), false);
+    await r.page.locator('[data-category="NOCHE"]').click();
+    assert.equal(await button.isVisible(), true);
+    assert.match(await button.innerText(), /West Virginia/);
+    assert.deepEqual(await button.evaluate(el => [el.previousElementSibling.dataset.lotteryId, el.nextElementSibling.dataset.lotteryId]), ['pa-pm', 'ga-pm']);
+    await r.bind();
+    assert.equal(await (await r.click('wv-pm')).getAttribute('data-status'), 'success');
+    await r.page.evaluate(() => window.fixtureRender());
+    assert.deepEqual(await r.values('WEST-VIRGINIA'), ['21', '01', '53', '921', '0153']);
+    const urls = await r.page.evaluate(() => window.externalRequests);
+    assert.deepEqual(urls.map(url => new URL(url).pathname).sort(), ['/west-virginia/daily-3/', '/west-virginia/daily-4/']);
   } finally { await r.close(); }
 });
 test('Volver a llenar: reemplaza los cinco valores existentes y conserva el estado React', async () => {

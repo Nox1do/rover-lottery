@@ -228,6 +228,12 @@
           url4: "https://www.lotteryusa.com/pennsylvania/pick-4/",
           categoria: "NOCHE" },
 
+        { id: "wv-pm", codigo: "WEST-VIRGINIA", nombreMenu: "🇺🇸 West Virginia", nombreFila: "WEST VIRGINIA",
+          fuente: "LOTTERYUSA",
+          url3: "https://www.lotteryusa.com/west-virginia/daily-3/",
+          url4: "https://www.lotteryusa.com/west-virginia/daily-4/",
+          categoria: "NOCHE" },
+
         { id: "ga-pm", codigo: "GE-EV", nombreMenu: "🇺🇸 Georgia Evening", nombreFila: "GEORGIA EVENING",
           fuente: "GEORGIA_API", sorteo: "EVENING",
           categoria: "NOCHE" },

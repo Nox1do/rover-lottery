@@ -7,6 +7,7 @@ const definitions = [
   ['GEORGIA MIDDAY MARIAGE PALE', 'GE-MD-MR'],
   ['WASHINGTON NIGHT', 'WST-NG'], ['WASHINGTON D.C NIGHT', 'DC-NG']
 ];
+if (window.fixtureWestVirginia) definitions.push(['WEST VIRGINIA', 'WEST-VIRGINIA']);
 if (window.fixtureRowCount > definitions.length) {
   const target = definitions.shift(), count = window.fixtureRowCount - definitions.length - 1;
   definitions.push(...Array.from({ length: count }, (_, i) => [`LOTTERY FIXTURE ${i}`, `FIX-${i}`]), target);

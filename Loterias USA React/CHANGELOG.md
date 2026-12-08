@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.0.20 — 2026-12-08
+
+- Añade West Virginia (`WEST-VIRGINIA`) a Noche, entre Pennsylvania Evening y Georgia Evening. Consulta Daily 3 y Daily 4 en LotteryUSA. Se conservan las 75 configuraciones anteriores y su orden relativo.
+
 ## 0.0.19 — 2026-11-22
 
 - Renombra el botón de Washington estado a «Washington 8PM». Conserva la fila `WASHINGTON NIGHT`, el código `WST-NG`, el orden y la consulta exclusiva de Pick 3.

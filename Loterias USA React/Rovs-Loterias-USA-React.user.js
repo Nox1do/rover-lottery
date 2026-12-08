@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Rovs Loterias USA React 0.0.1
 // @namespace    https://github.com/Nox1do/rover-lottery/Loterias-USA-React
-// @version      0.0.19
+// @version      0.0.20
 // @description  Barra manual de loterías USA para la tabla React de Rover. Solo llenado de formulario.
 // @author       noeg
 // @match        https://central.roversport.net/*
@@ -26,7 +26,7 @@
 
 (function () {
 'use strict';
-const APP_VERSION = "0.0.19";
+const APP_VERSION = "0.0.20";
 
 // --- src/config.js ---
     const LOTERIAS = [
@@ -257,6 +257,12 @@ const APP_VERSION = "0.0.19";
           fuente: "LOTTERYUSA",
           url3: "https://www.lotteryusa.com/pennsylvania/pick-3/",
           url4: "https://www.lotteryusa.com/pennsylvania/pick-4/",
+          categoria: "NOCHE" },
+
+        { id: "wv-pm", codigo: "WEST-VIRGINIA", nombreMenu: "🇺🇸 West Virginia", nombreFila: "WEST VIRGINIA",
+          fuente: "LOTTERYUSA",
+          url3: "https://www.lotteryusa.com/west-virginia/daily-3/",
+          url4: "https://www.lotteryusa.com/west-virginia/daily-4/",
           categoria: "NOCHE" },
 
         { id: "ga-pm", codigo: "GE-EV", nombreMenu: "🇺🇸 Georgia Evening", nombreFila: "GEORGIA EVENING",

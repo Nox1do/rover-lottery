@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Diarias React
 // @namespace    https://github.com/Nox1do/rover-lottery/Diarias-react
-// @version      0.0.6
+// @version      0.0.7
 // @description  Llena los resultados de SALV 11AM y SALV 9PM en Central.
 // @match        https://central.roversport.net/*
 // @connect      tini.algorym.cloud
@@ -1314,12 +1314,43 @@
 
   // src/salv-buttons.js
   var HIGHLIGHT_MS = 2e3;
+  var SOURCES_KEY = "diarias-react.sources.v1";
+  function readFills(win) {
+    const fills = /* @__PURE__ */ new Map();
+    try {
+      const saved = JSON.parse(win.sessionStorage.getItem(SOURCES_KEY));
+      for (const code of Object.keys(SALV_DRAWS)) {
+        const entry = saved?.[code];
+        if (entry && entry.server === "PRINCIPAL" && typeof entry.date === "string" && parseDate(entry.date) === entry.date && typeof entry.value === "string" && /^\d{2}$/.test(entry.value) && ["Tini Tiempos", "Apostemos"].includes(entry.source)) {
+          const { server, date, value, source } = entry;
+          fills.set(code, { server, date, value, source });
+        }
+      }
+    } catch {
+    }
+    return fills;
+  }
   function createSalvButtons(central2, doc, { request, parseHtml }) {
     const buttons2 = /* @__PURE__ */ new Map();
     const pending = /* @__PURE__ */ new Set();
     const feedback = /* @__PURE__ */ new Map();
-    const fills = /* @__PURE__ */ new Map();
+    const fills = readFills(doc.defaultView);
     const highlighted = /* @__PURE__ */ new Map();
+    function saveFills() {
+      try {
+        const records = Object.fromEntries(
+          [...fills].map(([code, { server, date, value, source }]) => [
+            code,
+            { server, date, value, source }
+          ])
+        );
+        doc.defaultView.sessionStorage.setItem(
+          SOURCES_KEY,
+          JSON.stringify(records)
+        );
+      } catch {
+      }
+    }
     function highlight(code, input) {
       const previous = highlighted.get(code);
       if (previous === input) return;
@@ -1381,6 +1412,7 @@
           epoch: snap.epoch,
           until: Date.now() + HIGHLIGHT_MS
         });
+        saveFills();
         display(code, "Llenado", { tone: "success" });
         setTimeout(sync, HIGHLIGHT_MS);
       } catch (error) {
@@ -1395,7 +1427,7 @@
       }
     }
     function sync() {
-      const { active, selectedDate, server } = central2.view();
+      const { active, selectedDate, server, busy: tableBusy } = central2.view();
       const snap = active ? central2.snapshot() : null;
       for (const [code, draw] of Object.entries(SALV_DRAWS)) {
         const row = active ? central2.find(code) : null;
@@ -1454,7 +1486,10 @@
         if (fill && (fill.date !== selectedDate || fill.server !== server)) {
           fill = null;
         } else if (fill && fill.value !== row.fields.primera) {
-          fills.delete(code);
+          if (!tableBusy && (fill.epoch !== void 0 || snap?.persisted.get(code)?.primera === row.fields.primera)) {
+            fills.delete(code);
+            saveFills();
+          }
           fill = null;
         }
         let state = feedback.get(code);
@@ -1464,7 +1499,7 @@
         }
         const message = row.processed ? "Procesada" : state?.message || "";
         if (ui.status.textContent !== message) ui.status.textContent = message;
-        const source = row.processed || state?.tone === "success" ? fill?.source || "" : "";
+        const source = row.processed ? fill?.source || "Fuente no registrada" : state?.tone === "success" ? fill.source : "";
         const title = row.processed || source ? "" : state?.title || "";
         if (ui.status.title !== title) ui.status.title = title;
         const hint = row.processed || source ? "" : `Llenar ${draw.name}`;

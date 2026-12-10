@@ -108,7 +108,7 @@ async function setup(
     js = apostemos(),
     delay = 350,
     holdApostemos = false,
-    processedAm = false,
+    processedDraws = {},
   } = {},
 ) {
   const page = await browser.newPage();
@@ -149,24 +149,23 @@ async function setup(
     else if (url.pathname === "/api/loteria/resultadosLoteria2") {
       const { fecha } = JSON.parse(route.request().postData());
       body = await page.evaluate(
-        ({ date, processedAm }) =>
+        ({ date, processedDraws }) =>
           makeFixtureData(date, {
             REAL: {
               nombre: "SALV 11AM",
               abrev: "SALV-11AM",
               segunda: "X",
               tercera: "X",
-              procesado: processedAm,
-              ...window.processedDraws?.["11AM"],
+              ...processedDraws["11AM"],
             },
             "NY-AM": {
               nombre: "SALV 9PM",
               abrev: "SALV-9PM",
-              ...window.processedDraws?.["9PM"],
+              ...processedDraws["9PM"],
             },
             "NY-BP": { nombre: "SALV 3PM", abrev: "SALV-3PM" },
           }),
-        { date: fecha, processedAm },
+        { date: fecha, processedDraws },
       );
     } else throw Error("Solicitud nativa inesperada " + url);
     await route.fulfill({ json: body });
@@ -221,7 +220,7 @@ async function assertInlineButton(page, draw) {
 test("el icono queda al lado del código con estado visible en una columna estrecha", async (t) => {
   const page = await setup(t, {
     js: apostemos("2026-10-27T02:58:00Z"),
-    processedAm: true,
+    processedDraws: { "11AM": { primera: "17", procesado: true } },
   });
   await page.addStyleTag({
     content: `
@@ -237,10 +236,12 @@ test("el icono queda al lado del código con estado visible en una columna estre
     })
     .waitFor();
   assert.equal(await button(page, "11AM").isDisabled(), true);
+  await page.locator('tr[data-code="SALV-11AM"] .diarias-react-button').hover();
   assert.equal(
-    await status(page, "11AM").getAttribute("aria-describedby"),
-    null,
+    await page.getByRole("tooltip").textContent(),
+    "Fuente no registrada",
   );
+  await page.keyboard.press("Escape");
   await button(page, "9PM").click();
   await page.getByText("Sin resultado", { exact: true }).waitFor();
   await assertInlineButton(page, "11AM");
@@ -250,7 +251,7 @@ test("el icono queda al lado del código con estado visible en una columna estre
 test("instalación propia, consultas prioritarias y animación por sorteo", async (t) => {
   const page = await setup(t, { holdApostemos: true });
   assert.match(script, /^\/\/ @name +Diarias React$/m);
-  assert.match(script, /^\/\/ @version +0\.0\.6$/m);
+  assert.match(script, /^\/\/ @version +0\.0\.7$/m);
   assert.doesNotMatch(
     script,
     /GM_getValue|mango_react_token|loteriasrovers\.workers\.dev/,
@@ -328,61 +329,63 @@ test("instalación propia, consultas prioritarias y animación por sorteo", asyn
   assert.equal(await rowInputs(page, "11AM").first().inputValue(), "00");
 });
 
-test("Procesada conserva la fuente en negrita mientras coincide el número", async (t) => {
-  const page = await setup(t);
+test("Procesada conserva la fuente en negrita al recargar la pestaña", async (t) => {
+  const processedDraws = {};
+  const page = await setup(t, { processedDraws });
   for (const draw of ["11AM", "9PM"]) {
     await button(page, draw).click();
     await status(page, draw).filter({ hasText: "Llenado" }).waitFor();
   }
-  await page.evaluate(() => {
-    window.processedDraws = {
-      "11AM": { primera: "00", procesado: true },
-      "9PM": { primera: "08", procesado: true },
-    };
-  });
+  processedDraws["11AM"] = { primera: "00", procesado: true };
+  processedDraws["9PM"] = { primera: "08", procesado: true };
   const search = page.getByRole("button", { name: "Buscar", exact: true });
-  await search.click();
-  for (const [draw, source] of [
-    ["11AM", "Tini Tiempos"],
-    ["9PM", "Apostemos"],
-  ]) {
-    const processed = status(page, draw).filter({ hasText: "Procesada" });
-    await processed.waitFor();
-    const control = button(page, draw);
-    assert.equal(await control.isDisabled(), true);
-    assert.equal((await control.getAttribute("title")) || "", "");
-    const box = await control.boundingBox();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    const tip = page.getByRole("tooltip");
-    await tip.waitFor();
-    assert.equal(await tip.textContent(), source);
-    assert.equal(
-      await tip
-        .locator("strong")
-        .evaluate((el) => getComputedStyle(el).fontWeight),
-      "700",
-    );
-    await page.keyboard.press("Escape");
-    assert.equal(await tip.count(), 0);
-    await processed.focus();
-    await tip.waitFor();
-    assert.equal(await tip.textContent(), source);
-    await page.keyboard.press("Escape");
+  for (const reload of [false, true]) {
+    if (reload) await page.reload();
+    await search.click();
+    for (const [draw, source] of [
+      ["11AM", "Tini Tiempos"],
+      ["9PM", "Apostemos"],
+    ]) {
+      const processed = status(page, draw).filter({ hasText: "Procesada" });
+      await processed.waitFor();
+      const control = button(page, draw);
+      assert.equal(await control.isDisabled(), true);
+      assert.equal((await control.getAttribute("title")) || "", "");
+      const box = await control.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      const tip = page.getByRole("tooltip");
+      await tip.waitFor();
+      assert.equal(await tip.textContent(), source);
+      assert.equal(
+        await tip
+          .locator("strong")
+          .evaluate((el) => getComputedStyle(el).fontWeight),
+        "700",
+      );
+      await page.keyboard.press("Escape");
+      assert.equal(await tip.count(), 0);
+      await processed.focus();
+      await tip.waitFor();
+      assert.equal(await tip.textContent(), source);
+      await page.keyboard.press("Escape");
+    }
   }
-  await page.evaluate(() => {
-    window.processedDraws["9PM"].primera = "09";
-  });
+  assert.deepEqual(await page.evaluate(() => sourceRequests), []);
+  processedDraws["9PM"].primera = "09";
   await search.click();
   await rowInputs(page, "9PM")
     .first()
     .and(page.locator('input[value="09"]'))
     .waitFor();
-  await status(page, "9PM")
-    .and(page.locator('[role="status"]:not([aria-describedby])'))
-    .waitFor();
+  await page
+    .locator("#diarias-react-source-SALV-9PM strong", {
+      hasText: "Fuente no registrada",
+    })
+    .waitFor({ state: "attached" });
+  await status(page, "9PM").hover();
   assert.equal(
-    await status(page, "9PM").getAttribute("aria-describedby"),
-    null,
+    await page.getByRole("tooltip").textContent(),
+    "Fuente no registrada",
   );
   assert.equal(await status(page, "9PM").textContent(), "Procesada");
 });

@@ -1,14 +1,58 @@
-import { normalizeLabel } from "../../Mango-react/src/helpers.js";
+import { normalizeLabel, parseDate } from "../../Mango-react/src/helpers.js";
 import { lookupSalv, SALV_DRAWS } from "./salv-sources.js";
 import { createSourceTooltip } from "./source-tooltip.js";
 
 const HIGHLIGHT_MS = 2000;
+const SOURCES_KEY = "diarias-react.sources.v1";
+
+function readFills(win) {
+  const fills = new Map();
+  try {
+    const saved = JSON.parse(win.sessionStorage.getItem(SOURCES_KEY));
+    for (const code of Object.keys(SALV_DRAWS)) {
+      const entry = saved?.[code];
+      if (
+        entry &&
+        entry.server === "PRINCIPAL" &&
+        typeof entry.date === "string" &&
+        parseDate(entry.date) === entry.date &&
+        typeof entry.value === "string" &&
+        /^\d{2}$/.test(entry.value) &&
+        ["Tini Tiempos", "Apostemos"].includes(entry.source)
+      ) {
+        const { server, date, value, source } = entry;
+        fills.set(code, { server, date, value, source });
+      }
+    }
+  } catch {
+    // Storage can be unavailable in Firefox. The current page still tracks fills.
+  }
+  return fills;
+}
+
 export function createSalvButtons(central, doc, { request, parseHtml }) {
   const buttons = new Map();
   const pending = new Set();
   const feedback = new Map();
-  const fills = new Map();
+  const fills = readFills(doc.defaultView);
   const highlighted = new Map();
+
+  function saveFills() {
+    try {
+      const records = Object.fromEntries(
+        [...fills].map(([code, { server, date, value, source }]) => [
+          code,
+          { server, date, value, source },
+        ]),
+      );
+      doc.defaultView.sessionStorage.setItem(
+        SOURCES_KEY,
+        JSON.stringify(records),
+      );
+    } catch {
+      // Keep the in-memory result if the browser denies access to storage.
+    }
+  }
 
   function highlight(code, input) {
     const previous = highlighted.get(code);
@@ -76,6 +120,7 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
         epoch: snap.epoch,
         until: Date.now() + HIGHLIGHT_MS,
       });
+      saveFills();
       display(code, "Llenado", { tone: "success" });
       setTimeout(sync, HIGHLIGHT_MS);
     } catch (error) {
@@ -91,7 +136,7 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
   }
 
   function sync() {
-    const { active, selectedDate, server } = central.view();
+    const { active, selectedDate, server, busy: tableBusy } = central.view();
     const snap = active ? central.snapshot() : null;
     for (const [code, draw] of Object.entries(SALV_DRAWS)) {
       const row = active ? central.find(code) : null;
@@ -152,7 +197,15 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
       if (fill && (fill.date !== selectedDate || fill.server !== server)) {
         fill = null;
       } else if (fill && fill.value !== row.fields.primera) {
-        fills.delete(code);
+        // React may be replacing the row while a new result is being loaded.
+        if (
+          !tableBusy &&
+          (fill.epoch !== undefined ||
+            snap?.persisted.get(code)?.primera === row.fields.primera)
+        ) {
+          fills.delete(code);
+          saveFills();
+        }
         fill = null;
       }
       let state = feedback.get(code);
@@ -165,8 +218,11 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
       }
       const message = row.processed ? "Procesada" : state?.message || "";
       if (ui.status.textContent !== message) ui.status.textContent = message;
-      const source =
-        row.processed || state?.tone === "success" ? fill?.source || "" : "";
+      const source = row.processed
+        ? fill?.source || "Fuente no registrada"
+        : state?.tone === "success"
+          ? fill.source
+          : "";
       const title = row.processed || source ? "" : state?.title || "";
       if (ui.status.title !== title) ui.status.title = title;
       const hint = row.processed || source ? "" : `Llenar ${draw.name}`;

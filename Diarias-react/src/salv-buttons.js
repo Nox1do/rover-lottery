@@ -116,16 +116,22 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
         const button = doc.createElement("button");
         button.type = "button";
         button.setAttribute("aria-label", `Llenar ${draw.name}`);
-        button.title = `Llenar ${draw.name} · Tini Tiempos / Apostemos`;
         button.addEventListener("click", () => void fillRow(code));
         const icon = doc.createElement("span");
         icon.className = "diarias-react-icon";
         icon.setAttribute("aria-hidden", "true");
         button.append(icon);
+        const buttonArea = doc.createElement("span");
+        buttonArea.className = "diarias-react-button";
+        buttonArea.append(button);
         const status = doc.createElement("span");
         status.setAttribute("role", "status");
-        const source = createSourceTooltip(doc, status, code);
-        container.append(button, status, source.tooltip);
+        const source = createSourceTooltip(doc, code, {
+          status,
+          buttonArea,
+          button,
+        });
+        container.append(buttonArea, status, source.tooltip);
         ui = { container, button, status, source, host: null };
         buttons.set(code, ui);
       }
@@ -163,6 +169,8 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
         row.processed || state?.tone === "success" ? fill?.source || "" : "";
       const title = row.processed || source ? "" : state?.title || "";
       if (ui.status.title !== title) ui.status.title = title;
+      const hint = row.processed || source ? "" : `Llenar ${draw.name}`;
+      if (ui.button.title !== hint) ui.button.title = hint;
       ui.source.setSource(source);
       const tone = row.processed ? "" : state?.tone || "";
       if (ui.status.dataset.tone !== tone) ui.status.dataset.tone = tone;

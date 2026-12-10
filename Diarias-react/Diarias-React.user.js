@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Diarias React
 // @namespace    https://github.com/Nox1do/rover-lottery/Diarias-react
-// @version      0.0.5
+// @version      0.0.6
 // @description  Llena los resultados de SALV 11AM y SALV 9PM en Central.
 // @match        https://central.roversport.net/*
 // @connect      tini.algorym.cloud
@@ -1217,7 +1217,7 @@
 
   // src/source-tooltip.js
   var dismissActive;
-  function createSourceTooltip(doc, trigger, code) {
+  function createSourceTooltip(doc, code, { status, buttonArea, button }) {
     const win = doc.defaultView;
     const tooltip = doc.createElement("span");
     tooltip.id = `diarias-react-source-${code}`;
@@ -1236,7 +1236,7 @@
       if (tooltip.matches(":popover-open")) tooltip.hidePopover();
     }
     function place() {
-      const box = trigger.getBoundingClientRect();
+      const box = status.getBoundingClientRect();
       const { offsetWidth: width, offsetHeight: height } = tooltip;
       const right = box.right + 6;
       const maxLeft = win.innerWidth - width - 8;
@@ -1266,7 +1266,7 @@
         doc.addEventListener(
           "pointerdown",
           (event) => {
-            if (!trigger.contains(event.target) && !tooltip.contains(event.target))
+            if (!status.contains(event.target) && !buttonArea.contains(event.target) && !tooltip.contains(event.target))
               close();
           },
           { signal }
@@ -1279,27 +1279,34 @@
     function deferClose() {
       win.clearTimeout(timer);
       timer = win.setTimeout(() => {
-        if (!trigger.matches(":hover, :focus") && !tooltip.matches(":hover"))
+        if (!status.matches(":hover, :focus") && !buttonArea.matches(":hover, :focus-within") && !tooltip.matches(":hover"))
           close();
       }, 140);
     }
-    for (const type of ["pointerenter", "focus", "click"])
-      trigger.addEventListener(type, open);
-    for (const type of ["pointerleave", "blur"])
-      trigger.addEventListener(type, deferClose);
+    for (const node of [status, buttonArea]) {
+      node.addEventListener("pointerenter", open);
+      node.addEventListener("pointerleave", deferClose);
+      node.addEventListener("click", open);
+    }
+    for (const node of [status, button]) {
+      node.addEventListener("focus", open);
+      node.addEventListener("blur", deferClose);
+    }
     tooltip.addEventListener("pointerenter", () => win.clearTimeout(timer));
     tooltip.addEventListener("pointerleave", deferClose);
     function setSource(source) {
       if (label2.textContent === source) return;
       label2.textContent = source;
       if (source) {
-        trigger.setAttribute("aria-describedby", tooltip.id);
-        trigger.setAttribute("tabindex", "0");
+        status.setAttribute("aria-describedby", tooltip.id);
+        status.setAttribute("tabindex", "0");
+        button.setAttribute("aria-describedby", tooltip.id);
         if (tooltip.matches(":popover-open")) place();
       } else {
         close();
-        trigger.removeAttribute("aria-describedby");
-        trigger.removeAttribute("tabindex");
+        status.removeAttribute("aria-describedby");
+        status.removeAttribute("tabindex");
+        button.removeAttribute("aria-describedby");
       }
     }
     return { tooltip, setSource };
@@ -1411,16 +1418,22 @@
           const button = doc.createElement("button");
           button.type = "button";
           button.setAttribute("aria-label", `Llenar ${draw.name}`);
-          button.title = `Llenar ${draw.name} \xB7 Tini Tiempos / Apostemos`;
           button.addEventListener("click", () => void fillRow(code));
           const icon = doc.createElement("span");
           icon.className = "diarias-react-icon";
           icon.setAttribute("aria-hidden", "true");
           button.append(icon);
+          const buttonArea = doc.createElement("span");
+          buttonArea.className = "diarias-react-button";
+          buttonArea.append(button);
           const status = doc.createElement("span");
           status.setAttribute("role", "status");
-          const source2 = createSourceTooltip(doc, status, code);
-          container.append(button, status, source2.tooltip);
+          const source2 = createSourceTooltip(doc, code, {
+            status,
+            buttonArea,
+            button
+          });
+          container.append(buttonArea, status, source2.tooltip);
           ui = { container, button, status, source: source2, host: null };
           buttons2.set(code, ui);
         }
@@ -1454,6 +1467,8 @@
         const source = row.processed || state?.tone === "success" ? fill?.source || "" : "";
         const title = row.processed || source ? "" : state?.title || "";
         if (ui.status.title !== title) ui.status.title = title;
+        const hint = row.processed || source ? "" : `Llenar ${draw.name}`;
+        if (ui.button.title !== hint) ui.button.title = hint;
         ui.source.setSource(source);
         const tone = row.processed ? "" : state?.tone || "";
         if (ui.status.dataset.tone !== tone) ui.status.dataset.tone = tone;
@@ -1468,7 +1483,7 @@
   }
 
   // src/style.css
-  var style_default = '[data-diarias-react-lottery] {\n  display: grid !important;\n  grid-template-columns: max-content minmax(1.65rem, 1fr);\n  align-items: center;\n  column-gap: 6px;\n}\n\n[data-diarias-react-lottery] > .font-medium {\n  grid-row: 1;\n  grid-column: 1 / -1;\n}\n\n[data-diarias-react-lottery] > [data-slot="badge"] {\n  grid-area: 2 / 1;\n  margin-block-start: 0;\n}\n\n[data-diarias-react-lottery] > .diarias-react {\n  grid-area: 2 / 2;\n  display: flex;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: 7px;\n  font-size: 0.69rem;\n}\n\n.diarias-react button {\n  display: inline-grid;\n  flex: none;\n  place-items: center;\n  width: 1.65rem;\n  height: 1.65rem;\n  padding: 0;\n  border: 1px solid #9dbdb7;\n  border-radius: 6px;\n  background: #eff7f5;\n  color: #25594e;\n  cursor: pointer;\n  transition:\n    background-color 130ms ease-out,\n    border-color 130ms ease-out,\n    color 130ms ease-out;\n}\n\n.diarias-react-icon {\n  position: relative;\n  box-sizing: border-box;\n  width: 11px;\n  height: 11px;\n  border: 1.5px solid currentColor;\n  border-inline-end-color: transparent;\n  border-radius: 50%;\n  transform: rotate(-32deg);\n}\n\n.diarias-react-icon::after {\n  content: "";\n  position: absolute;\n  top: -2px;\n  right: -1px;\n  width: 4px;\n  height: 4px;\n  border-right: 1.5px solid currentColor;\n  border-bottom: 1.5px solid currentColor;\n}\n\n.diarias-react button:hover:not(:disabled, [data-diarias-react-filled]) {\n  border-color: #77a79d;\n  background: #e2f1ed;\n}\n.diarias-react button:focus-visible {\n  outline: 2px solid #248574;\n  outline-offset: 2px;\n}\n.diarias-react button:disabled {\n  opacity: 0.55;\n  cursor: default;\n}\n.diarias-react button[aria-busy="true"] {\n  border-color: #81ada2;\n  background: #e4f2ee;\n  color: #1c6256;\n  cursor: progress;\n  opacity: 1;\n}\n.diarias-react button[aria-busy="true"] .diarias-react-icon {\n  width: 14px;\n  height: 14px;\n  border: 2px solid #a1c8be;\n  border-top-color: currentColor;\n  transform: none;\n  animation: diarias-react-spin 0.86s linear infinite;\n}\n\n.diarias-react button[data-diarias-react-filled] {\n  border-color: #80b39c;\n  background: #e8f5eb;\n  color: #17634f;\n}\n\n.diarias-react button[data-diarias-react-filled] .diarias-react-icon {\n  width: 10px;\n  height: 6px;\n  border: 0;\n  border-left: 2px solid;\n  border-bottom: 2px solid;\n  border-radius: 0;\n  transform: translateY(-1px) rotate(-45deg);\n}\n\n.diarias-react\n  button:is([aria-busy="true"], [data-diarias-react-filled])\n  .diarias-react-icon::after {\n  content: none;\n}\n\n@keyframes diarias-react-spin {\n  to {\n    transform: rotate(1turn);\n  }\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .diarias-react button {\n    transition: none;\n  }\n  .diarias-react button[aria-busy="true"] .diarias-react-icon {\n    animation: none;\n  }\n}\n\n.diarias-react [role="status"] {\n  min-inline-size: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.diarias-react [aria-describedby^="diarias-react-source-"] {\n  cursor: help;\n  text-decoration: underline dotted #8797aa;\n  text-underline-offset: 3px;\n}\n\n.diarias-react [aria-describedby^="diarias-react-source-"]:focus-visible {\n  outline: 2px solid #248574;\n  outline-offset: 2px;\n}\n\n.diarias-react-source {\n  position: fixed;\n  inset: auto;\n  margin: 0;\n  padding: 4px 8px;\n  border: 0;\n  border-radius: 5px;\n  background: #25364c;\n  color: #fff;\n  box-shadow: 0 2px 8px #18283929;\n  font-size: 0.72rem;\n  white-space: nowrap;\n}\n\n.diarias-react-source strong {\n  font-weight: 700;\n}\n\n.diarias-react [data-tone="success"] {\n  color: var(--diarias-ok, #17634f);\n}\n.diarias-react [data-tone="warning"] {\n  color: var(--diarias-warning, #80571c);\n}\n.dark .diarias-react {\n  --diarias-ok: #91dbc4;\n  --diarias-warning: #f4ce95;\n}\n\ninput[data-diarias-react-green] {\n  background-color: #d4edda !important;\n  border-color: #28a745 !important;\n  color: #14532d !important;\n}\n';
+  var style_default = '[data-diarias-react-lottery] {\n  display: grid !important;\n  grid-template-columns: max-content minmax(1.65rem, 1fr);\n  align-items: center;\n  column-gap: 6px;\n}\n\n[data-diarias-react-lottery] > .font-medium {\n  grid-row: 1;\n  grid-column: 1 / -1;\n}\n\n[data-diarias-react-lottery] > [data-slot="badge"] {\n  grid-area: 2 / 1;\n  margin-block-start: 0;\n}\n\n[data-diarias-react-lottery] > .diarias-react {\n  grid-area: 2 / 2;\n  display: flex;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: 7px;\n  font-size: 0.69rem;\n}\n\n.diarias-react-button {\n  display: inline-grid;\n  flex: none;\n}\n\n.diarias-react-button:has(button:disabled[aria-describedby]) {\n  cursor: help;\n}\n\n.diarias-react-button > button:disabled[aria-describedby] {\n  pointer-events: none;\n}\n\n.diarias-react button {\n  display: inline-grid;\n  flex: none;\n  place-items: center;\n  width: 1.65rem;\n  height: 1.65rem;\n  padding: 0;\n  border: 1px solid #9dbdb7;\n  border-radius: 6px;\n  background: #eff7f5;\n  color: #25594e;\n  cursor: pointer;\n  transition:\n    background-color 130ms ease-out,\n    border-color 130ms ease-out,\n    color 130ms ease-out;\n}\n\n.diarias-react-icon {\n  position: relative;\n  box-sizing: border-box;\n  width: 11px;\n  height: 11px;\n  border: 1.5px solid currentColor;\n  border-inline-end-color: transparent;\n  border-radius: 50%;\n  transform: rotate(-32deg);\n}\n\n.diarias-react-icon::after {\n  content: "";\n  position: absolute;\n  top: -2px;\n  right: -1px;\n  width: 4px;\n  height: 4px;\n  border-right: 1.5px solid currentColor;\n  border-bottom: 1.5px solid currentColor;\n}\n\n.diarias-react button:hover:not(:disabled, [data-diarias-react-filled]) {\n  border-color: #77a79d;\n  background: #e2f1ed;\n}\n.diarias-react button:focus-visible {\n  outline: 2px solid #248574;\n  outline-offset: 2px;\n}\n.diarias-react button:disabled {\n  opacity: 0.55;\n  cursor: default;\n}\n.diarias-react button[aria-busy="true"] {\n  border-color: #81ada2;\n  background: #e4f2ee;\n  color: #1c6256;\n  cursor: progress;\n  opacity: 1;\n}\n.diarias-react button[aria-busy="true"] .diarias-react-icon {\n  width: 14px;\n  height: 14px;\n  border: 2px solid #a1c8be;\n  border-top-color: currentColor;\n  transform: none;\n  animation: diarias-react-spin 0.86s linear infinite;\n}\n\n.diarias-react button[data-diarias-react-filled] {\n  border-color: #80b39c;\n  background: #e8f5eb;\n  color: #17634f;\n}\n\n.diarias-react button[data-diarias-react-filled] .diarias-react-icon {\n  width: 10px;\n  height: 6px;\n  border: 0;\n  border-left: 2px solid;\n  border-bottom: 2px solid;\n  border-radius: 0;\n  transform: translateY(-1px) rotate(-45deg);\n}\n\n.diarias-react\n  button:is([aria-busy="true"], [data-diarias-react-filled])\n  .diarias-react-icon::after {\n  content: none;\n}\n\n@keyframes diarias-react-spin {\n  to {\n    transform: rotate(1turn);\n  }\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .diarias-react button {\n    transition: none;\n  }\n  .diarias-react button[aria-busy="true"] .diarias-react-icon {\n    animation: none;\n  }\n}\n\n.diarias-react [role="status"] {\n  min-inline-size: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.diarias-react [aria-describedby^="diarias-react-source-"] {\n  cursor: help;\n  text-decoration: underline dotted #8797aa;\n  text-underline-offset: 3px;\n}\n\n.diarias-react [aria-describedby^="diarias-react-source-"]:focus-visible {\n  outline: 2px solid #248574;\n  outline-offset: 2px;\n}\n\n.diarias-react-source {\n  position: fixed;\n  inset: auto;\n  margin: 0;\n  padding: 4px 8px;\n  border: 0;\n  border-radius: 5px;\n  background: #25364c;\n  color: #fff;\n  box-shadow: 0 2px 8px #18283929;\n  font-size: 0.72rem;\n  white-space: nowrap;\n}\n\n.diarias-react-source strong {\n  font-weight: 700;\n}\n\n.diarias-react [data-tone="success"] {\n  color: var(--diarias-ok, #17634f);\n}\n.diarias-react [data-tone="warning"] {\n  color: var(--diarias-warning, #80571c);\n}\n.dark .diarias-react {\n  --diarias-ok: #91dbc4;\n  --diarias-warning: #f4ce95;\n}\n\ninput[data-diarias-react-green] {\n  background-color: #d4edda !important;\n  border-color: #28a745 !important;\n  color: #14532d !important;\n}\n';
 
   // src/main.js
   var central = createCentralAdapter(document, window, scheduleRender);

@@ -1,6 +1,6 @@
 let dismissActive;
 
-export function createSourceTooltip(doc, trigger, code) {
+export function createSourceTooltip(doc, code, { status, buttonArea, button }) {
   const win = doc.defaultView;
   const tooltip = doc.createElement("span");
   tooltip.id = `diarias-react-source-${code}`;
@@ -21,7 +21,7 @@ export function createSourceTooltip(doc, trigger, code) {
   }
 
   function place() {
-    const box = trigger.getBoundingClientRect();
+    const box = status.getBoundingClientRect();
     const { offsetWidth: width, offsetHeight: height } = tooltip;
     const right = box.right + 6;
     const maxLeft = win.innerWidth - width - 8;
@@ -57,7 +57,8 @@ export function createSourceTooltip(doc, trigger, code) {
         "pointerdown",
         (event) => {
           if (
-            !trigger.contains(event.target) &&
+            !status.contains(event.target) &&
+            !buttonArea.contains(event.target) &&
             !tooltip.contains(event.target)
           )
             close();
@@ -73,15 +74,24 @@ export function createSourceTooltip(doc, trigger, code) {
   function deferClose() {
     win.clearTimeout(timer);
     timer = win.setTimeout(() => {
-      if (!trigger.matches(":hover, :focus") && !tooltip.matches(":hover"))
+      if (
+        !status.matches(":hover, :focus") &&
+        !buttonArea.matches(":hover, :focus-within") &&
+        !tooltip.matches(":hover")
+      )
         close();
     }, 140);
   }
 
-  for (const type of ["pointerenter", "focus", "click"])
-    trigger.addEventListener(type, open);
-  for (const type of ["pointerleave", "blur"])
-    trigger.addEventListener(type, deferClose);
+  for (const node of [status, buttonArea]) {
+    node.addEventListener("pointerenter", open);
+    node.addEventListener("pointerleave", deferClose);
+    node.addEventListener("click", open);
+  }
+  for (const node of [status, button]) {
+    node.addEventListener("focus", open);
+    node.addEventListener("blur", deferClose);
+  }
   tooltip.addEventListener("pointerenter", () => win.clearTimeout(timer));
   tooltip.addEventListener("pointerleave", deferClose);
 
@@ -89,13 +99,15 @@ export function createSourceTooltip(doc, trigger, code) {
     if (label.textContent === source) return;
     label.textContent = source;
     if (source) {
-      trigger.setAttribute("aria-describedby", tooltip.id);
-      trigger.setAttribute("tabindex", "0");
+      status.setAttribute("aria-describedby", tooltip.id);
+      status.setAttribute("tabindex", "0");
+      button.setAttribute("aria-describedby", tooltip.id);
       if (tooltip.matches(":popover-open")) place();
     } else {
       close();
-      trigger.removeAttribute("aria-describedby");
-      trigger.removeAttribute("tabindex");
+      status.removeAttribute("aria-describedby");
+      status.removeAttribute("tabindex");
+      button.removeAttribute("aria-describedby");
     }
   }
 

@@ -24,6 +24,19 @@
   font-size: 0.69rem;
 }
 
+.diarias-react-button {
+  display: inline-grid;
+  flex: none;
+}
+
+.diarias-react-button:has(button:disabled[aria-describedby]) {
+  cursor: help;
+}
+
+.diarias-react-button > button:disabled[aria-describedby] {
+  pointer-events: none;
+}
+
 .diarias-react button {
   display: inline-grid;
   flex: none;

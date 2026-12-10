@@ -192,7 +192,7 @@ const iconStyle = (control, property) =>
 
 async function assertInlineButton(page, draw) {
   const layout = await button(page, draw).evaluate((el) => {
-    const group = el.parentElement;
+    const group = el.closest(".diarias-react");
     const badge = group.previousElementSibling;
     const name = badge.previousElementSibling;
     const buttonBox = el.getBoundingClientRect();
@@ -250,7 +250,7 @@ test("el icono queda al lado del código con estado visible en una columna estre
 test("instalación propia, consultas prioritarias y animación por sorteo", async (t) => {
   const page = await setup(t, { holdApostemos: true });
   assert.match(script, /^\/\/ @name +Diarias React$/m);
-  assert.match(script, /^\/\/ @version +0\.0\.5$/m);
+  assert.match(script, /^\/\/ @version +0\.0\.6$/m);
   assert.doesNotMatch(
     script,
     /GM_getValue|mango_react_token|loteriasrovers\.workers\.dev/,
@@ -348,9 +348,13 @@ test("Procesada conserva la fuente en negrita mientras coincide el número", asy
   ]) {
     const processed = status(page, draw).filter({ hasText: "Procesada" });
     await processed.waitFor();
-    assert.equal(await button(page, draw).isDisabled(), true);
-    await processed.focus();
+    const control = button(page, draw);
+    assert.equal(await control.isDisabled(), true);
+    assert.equal((await control.getAttribute("title")) || "", "");
+    const box = await control.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     const tip = page.getByRole("tooltip");
+    await tip.waitFor();
     assert.equal(await tip.textContent(), source);
     assert.equal(
       await tip
@@ -360,6 +364,10 @@ test("Procesada conserva la fuente en negrita mientras coincide el número", asy
     );
     await page.keyboard.press("Escape");
     assert.equal(await tip.count(), 0);
+    await processed.focus();
+    await tip.waitFor();
+    assert.equal(await tip.textContent(), source);
+    await page.keyboard.press("Escape");
   }
   await page.evaluate(() => {
     window.processedDraws["9PM"].primera = "09";

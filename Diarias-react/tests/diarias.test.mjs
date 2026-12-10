@@ -178,6 +178,12 @@ const button = (page, draw) =>
   page.getByRole("button", { name: `Llenar SALV ${draw}` });
 const rowInputs = (page, draw) =>
   page.locator(`tr[data-code="SALV-${draw}"] input`);
+const status = (page, draw) =>
+  page.locator(`tr[data-code="SALV-${draw}"] [role="status"]`);
+const iconStyle = (control, property) =>
+  control
+    .locator(".diarias-react-icon")
+    .evaluate((el, key) => getComputedStyle(el)[key], property);
 
 async function assertInlineButton(page, draw) {
   const layout = await button(page, draw).evaluate((el) => {
@@ -227,7 +233,7 @@ test("el icono queda al lado del código con estado visible en una columna estre
     .waitFor();
   assert.equal(await button(page, "11AM").isDisabled(), true);
   await button(page, "9PM").click();
-  await page.getByText("Sin resultado verificado para este sorteo.").waitFor();
+  await page.getByText("Sin resultado", { exact: true }).waitFor();
   await assertInlineButton(page, "11AM");
   await assertInlineButton(page, "9PM");
 });
@@ -235,7 +241,7 @@ test("el icono queda al lado del código con estado visible en una columna estre
 test("instalación propia, consultas prioritarias y animación por sorteo", async (t) => {
   const page = await setup(t, { holdApostemos: true });
   assert.match(script, /^\/\/ @name +Diarias React$/m);
-  assert.match(script, /^\/\/ @version +0\.0\.3$/m);
+  assert.match(script, /^\/\/ @version +0\.0\.4$/m);
   assert.doesNotMatch(
     script,
     /GM_getValue|mango_react_token|loteriasrovers\.workers\.dev/,
@@ -245,18 +251,30 @@ test("instalación propia, consultas prioritarias y animación por sorteo", asyn
   const highlight = page.locator(
     'tr[data-code="SALV-11AM"] input[data-diarias-react-green]',
   );
-  const animation = (control) =>
-    control.evaluate((el) => getComputedStyle(el, "::before").animationName);
+  const animation = (control) => iconStyle(control, "animationName");
   assert.equal(await button(page, "3PM").count(), 0);
   assert.equal(await am.textContent(), "");
   await assertInlineButton(page, "11AM");
   await assertInlineButton(page, "9PM");
   await am.click();
   assert.equal(await am.getAttribute("aria-busy"), "true");
+  assert.equal(await status(page, "11AM").textContent(), "Buscando…");
   assert.equal(await animation(am), "diarias-react-spin");
+  assert.equal(await iconStyle(am, "animationDuration"), "0.86s");
+  assert.equal(await iconStyle(am, "animationTimingFunction"), "linear");
+  assert.equal(await iconStyle(am, "borderTopWidth"), "2px");
+  assert.equal(await iconStyle(am, "borderRadius"), "50%");
   assert.equal(await animation(pm), "none");
-  await page.getByText("Llenado · Tini Tiempos").waitFor();
+  await assertInlineButton(page, "11AM");
+  await page.getByText("Llenado", { exact: true }).waitFor();
+  assert.equal(
+    await status(page, "11AM").getAttribute("title"),
+    "Llenado · Tini Tiempos",
+  );
   assert.equal(await am.getAttribute("aria-busy"), "false");
+  assert.notEqual(await am.getAttribute("data-diarias-react-filled"), null);
+  assert.equal(await iconStyle(am, "borderBottomWidth"), "2px");
+  assert.equal(await iconStyle(am, "borderTopWidth"), "0px");
   assert.deepEqual(
     await rowInputs(page, "11AM").evaluateAll((inputs) =>
       inputs.map((el) => el.value),
@@ -269,10 +287,14 @@ test("instalación propia, consultas prioritarias y animación por sorteo", asyn
     "rgb(212, 237, 218)",
   );
   await pm.click();
-  await page.getByText("Consultando Apostemos…").waitFor();
+  await page
+    .locator('[role="status"][title="Buscando en Apostemos"]')
+    .waitFor();
+  assert.equal(await status(page, "9PM").textContent(), "Buscando…");
   assert.equal(await animation(pm), "diarias-react-spin");
   await page.evaluate(() => releaseApostemos());
-  await page.getByText("Llenado · Apostemos").waitFor();
+  await page.locator('[role="status"][title="Llenado · Apostemos"]').waitFor();
+  assert.equal(await status(page, "9PM").textContent(), "Llenado");
   assert.equal(await rowInputs(page, "9PM").first().inputValue(), "08");
   assert.notEqual(
     await rowInputs(page, "9PM")
@@ -286,6 +308,7 @@ test("instalación propia, consultas prioritarias y animación por sorteo", asyn
     "ilottery.loto.sv",
   ]);
   await highlight.waitFor({ state: "detached" });
+  assert.equal(await am.getAttribute("data-diarias-react-filled"), null);
   assert.equal(await rowInputs(page, "11AM").first().inputValue(), "00");
 });
 
@@ -298,7 +321,7 @@ for (const [label, order] of [
     const am = button(page, "11AM");
     assert.equal(await am.count(), 1);
     await am.click();
-    await page.getByText("Llenado · Tini Tiempos").waitFor();
+    await page.getByText("Llenado", { exact: true }).waitFor();
     assert.equal(await rowInputs(page, "11AM").first().inputValue(), "00");
     assert.notEqual(
       await rowInputs(page, "11AM")
@@ -324,11 +347,9 @@ test("fecha u horario incompatible, sin relleno y con movimiento reducido", asyn
   const am = button(page, "11AM");
   await am.click();
   assert.equal(await am.getAttribute("aria-busy"), "true");
-  assert.equal(
-    await am.evaluate((el) => getComputedStyle(el, "::before").animationName),
-    "none",
-  );
-  await page.getByText("Sin resultado verificado para este sorteo.").waitFor();
+  assert.equal(await iconStyle(am, "animationName"), "none");
+  assert.equal(await iconStyle(am, "borderRadius"), "50%");
+  await page.getByText("Sin resultado", { exact: true }).waitFor();
   assert.equal(await rowInputs(page, "11AM").first().inputValue(), "");
   assert.equal(await page.locator("[data-diarias-react-green]").count(), 0);
 });
@@ -336,11 +357,9 @@ test("fecha u horario incompatible, sin relleno y con movimiento reducido", asyn
 test("cambiar de fecha durante la consulta cancela el llenado", async (t) => {
   const page = await setup(t, { delay: 600 });
   await button(page, "11AM").click();
-  await page.getByText("Consultando Tini Tiempos…").waitFor();
+  await page.getByText("Buscando…", { exact: true }).waitFor();
   await page.evaluate(() => fx.setDate("26 oct 2026"));
-  await page
-    .getByText("Cambió la tabla. Pulsa Buscar y vuelve a intentar.")
-    .waitFor();
+  await page.getByText("Pulsa Buscar", { exact: true }).waitFor();
   assert.equal(await rowInputs(page, "11AM").first().inputValue(), "");
   assert.equal(await page.locator("[data-diarias-react-green]").count(), 0);
 });

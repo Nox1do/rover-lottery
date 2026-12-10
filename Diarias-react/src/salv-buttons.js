@@ -18,9 +18,14 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
     } else highlighted.delete(code);
   }
 
-  function display(code, message, tone = "", fill = null) {
+  function display(
+    code,
+    message,
+    { tone = "", fill = null, title = message } = {},
+  ) {
     feedback.set(code, {
       message,
+      title,
       tone,
       date: central.view().selectedDate,
       fill,
@@ -32,7 +37,10 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
     if (pending.has(code)) return;
     const snap = central.snapshot();
     if (!snap) {
-      display(code, central.message, "warning");
+      display(code, "Tabla sin verificar", {
+        tone: "warning",
+        title: central.message,
+      });
       return;
     }
     const guard = () => {
@@ -48,10 +56,11 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
         date: snap.date,
         code,
         guard,
-        onSource: (source) => display(code, `Consultando ${source}…`),
+        onSource: (source) =>
+          display(code, "Buscando…", { title: `Buscando en ${source}` }),
       });
       if (!result) {
-        display(code, "Sin resultado verificado para este sorteo.", "warning");
+        display(code, "Sin resultado", { tone: "warning" });
         return;
       }
       const expected = { primera: result.value };
@@ -59,28 +68,25 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
       // values React retains. The existing publish action stays with the user.
       const filled = await central.fill(code, expected, snap);
       if (filled) central.assert(snap);
-      display(
-        code,
-        filled
-          ? `Llenado · ${result.source}`
-          : "Revisa la fila antes de volver a intentar.",
-        filled ? "success" : "warning",
-        filled
-          ? {
-              value: result.value,
-              epoch: snap.epoch,
-              until: Date.now() + HIGHLIGHT_MS,
-            }
-          : null,
-      );
-      if (filled) setTimeout(sync, HIGHLIGHT_MS);
+      if (!filled) {
+        display(code, "Revisa la fila", { tone: "warning" });
+        return;
+      }
+      display(code, "Llenado", {
+        tone: "success",
+        title: `Llenado · ${result.source}`,
+        fill: {
+          value: result.value,
+          epoch: snap.epoch,
+          until: Date.now() + HIGHLIGHT_MS,
+        },
+      });
+      setTimeout(sync, HIGHLIGHT_MS);
     } catch (error) {
       display(
         code,
-        error.message === "context_changed"
-          ? "Cambió la tabla. Pulsa Buscar y vuelve a intentar."
-          : "La fila cambió o tiene una edición pendiente.",
-        "warning",
+        error.message === "context_changed" ? "Pulsa Buscar" : "Revisa la fila",
+        { tone: "warning" },
       );
     } finally {
       pending.delete(code);
@@ -115,6 +121,10 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
         button.setAttribute("aria-label", `Llenar ${draw.name}`);
         button.title = `Llenar ${draw.name} · Tini Tiempos / Apostemos`;
         button.addEventListener("click", () => void fillRow(code));
+        const icon = doc.createElement("span");
+        icon.className = "diarias-react-icon";
+        icon.setAttribute("aria-hidden", "true");
+        button.append(icon);
         const status = doc.createElement("span");
         status.setAttribute("role", "status");
         container.append(button, status);
@@ -144,22 +154,22 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
         state = null;
       }
       const message = row.processed ? "Procesada" : state?.message || "";
-      if (ui.status.textContent !== message) {
-        ui.status.textContent = message;
-        ui.status.title = message;
-      }
+      if (ui.status.textContent !== message) ui.status.textContent = message;
+      const title = row.processed ? message : state?.title || "";
+      if (ui.status.title !== title) ui.status.title = title;
       const tone = row.processed ? "" : state?.tone || "";
       if (ui.status.dataset.tone !== tone) ui.status.dataset.tone = tone;
       const fill = state?.fill;
-      if (
-        fill &&
-        snap?.epoch === fill.epoch &&
-        Date.now() < fill.until &&
-        row.processed === false &&
-        !central.isDirty(code)
-      )
-        highlight(code, row.inputs.primera);
-      else highlight(code);
+      const justFilled = Boolean(
+        !processing &&
+          fill &&
+          snap?.epoch === fill.epoch &&
+          Date.now() < fill.until &&
+          row.processed === false &&
+          !central.isDirty(code),
+      );
+      ui.button.toggleAttribute("data-diarias-react-filled", justFilled);
+      highlight(code, justFilled ? row.inputs.primera : null);
     }
   }
 

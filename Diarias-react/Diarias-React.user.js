@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Diarias React
 // @namespace    https://github.com/Nox1do/rover-lottery/Diarias-react
-// @version      0.0.3
+// @version      0.0.4
 // @description  Llena los resultados de SALV 11AM y SALV 9PM en Central.
 // @match        https://central.roversport.net/*
 // @connect      tini.algorym.cloud
@@ -1231,9 +1231,10 @@
         highlighted.set(code, input);
       } else highlighted.delete(code);
     }
-    function display(code, message, tone = "", fill = null) {
+    function display(code, message, { tone = "", fill = null, title = message } = {}) {
       feedback.set(code, {
         message,
+        title,
         tone,
         date: central2.view().selectedDate,
         fill
@@ -1244,7 +1245,10 @@
       if (pending.has(code)) return;
       const snap = central2.snapshot();
       if (!snap) {
-        display(code, central2.message, "warning");
+        display(code, "Tabla sin verificar", {
+          tone: "warning",
+          title: central2.message
+        });
         return;
       }
       const guard = () => {
@@ -1260,31 +1264,34 @@
           date: snap.date,
           code,
           guard,
-          onSource: (source) => display(code, `Consultando ${source}\u2026`)
+          onSource: (source) => display(code, "Buscando\u2026", { title: `Buscando en ${source}` })
         });
         if (!result) {
-          display(code, "Sin resultado verificado para este sorteo.", "warning");
+          display(code, "Sin resultado", { tone: "warning" });
           return;
         }
         const expected = { primera: result.value };
         const filled = await central2.fill(code, expected, snap);
         if (filled) central2.assert(snap);
-        display(
-          code,
-          filled ? `Llenado \xB7 ${result.source}` : "Revisa la fila antes de volver a intentar.",
-          filled ? "success" : "warning",
-          filled ? {
+        if (!filled) {
+          display(code, "Revisa la fila", { tone: "warning" });
+          return;
+        }
+        display(code, "Llenado", {
+          tone: "success",
+          title: `Llenado \xB7 ${result.source}`,
+          fill: {
             value: result.value,
             epoch: snap.epoch,
             until: Date.now() + HIGHLIGHT_MS
-          } : null
-        );
-        if (filled) setTimeout(sync, HIGHLIGHT_MS);
+          }
+        });
+        setTimeout(sync, HIGHLIGHT_MS);
       } catch (error) {
         display(
           code,
-          error.message === "context_changed" ? "Cambi\xF3 la tabla. Pulsa Buscar y vuelve a intentar." : "La fila cambi\xF3 o tiene una edici\xF3n pendiente.",
-          "warning"
+          error.message === "context_changed" ? "Pulsa Buscar" : "Revisa la fila",
+          { tone: "warning" }
         );
       } finally {
         pending.delete(code);
@@ -1316,6 +1323,10 @@
           button.setAttribute("aria-label", `Llenar ${draw.name}`);
           button.title = `Llenar ${draw.name} \xB7 Tini Tiempos / Apostemos`;
           button.addEventListener("click", () => void fillRow(code));
+          const icon = doc.createElement("span");
+          icon.className = "diarias-react-icon";
+          icon.setAttribute("aria-hidden", "true");
+          button.append(icon);
           const status = doc.createElement("span");
           status.setAttribute("role", "status");
           container.append(button, status);
@@ -1341,23 +1352,24 @@
           state = null;
         }
         const message = row.processed ? "Procesada" : state?.message || "";
-        if (ui.status.textContent !== message) {
-          ui.status.textContent = message;
-          ui.status.title = message;
-        }
+        if (ui.status.textContent !== message) ui.status.textContent = message;
+        const title = row.processed ? message : state?.title || "";
+        if (ui.status.title !== title) ui.status.title = title;
         const tone = row.processed ? "" : state?.tone || "";
         if (ui.status.dataset.tone !== tone) ui.status.dataset.tone = tone;
         const fill = state?.fill;
-        if (fill && snap?.epoch === fill.epoch && Date.now() < fill.until && row.processed === false && !central2.isDirty(code))
-          highlight(code, row.inputs.primera);
-        else highlight(code);
+        const justFilled = Boolean(
+          !processing && fill && snap?.epoch === fill.epoch && Date.now() < fill.until && row.processed === false && !central2.isDirty(code)
+        );
+        ui.button.toggleAttribute("data-diarias-react-filled", justFilled);
+        highlight(code, justFilled ? row.inputs.primera : null);
       }
     }
     return { sync };
   }
 
   // src/style.css
-  var style_default = '[data-diarias-react-lottery] {\n  display: grid !important;\n  grid-template-columns: max-content minmax(1.65rem, 1fr);\n  align-items: center;\n  column-gap: 6px;\n}\n\n[data-diarias-react-lottery] > .font-medium {\n  grid-row: 1;\n  grid-column: 1 / -1;\n}\n\n[data-diarias-react-lottery] > [data-slot="badge"] {\n  grid-area: 2 / 1;\n  margin-block-start: 0;\n}\n\n[data-diarias-react-lottery] > .diarias-react {\n  grid-area: 2 / 2;\n  display: flex;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: 7px;\n  font-size: 0.69rem;\n}\n\n.diarias-react button {\n  display: inline-grid;\n  flex: none;\n  place-items: center;\n  width: 1.65rem;\n  height: 1.65rem;\n  padding: 0;\n  border: 1px solid #77b5a5;\n  border-radius: 6px;\n  background: #edf7f4;\n  color: #214d41;\n  cursor: pointer;\n}\n\n.diarias-react button::before {\n  content: "\u21BB";\n  display: block;\n  font:\n    600 1rem/1 system-ui,\n    sans-serif;\n}\n\n.diarias-react button:hover:not(:disabled) {\n  background: #d7eee6;\n}\n.diarias-react button:focus-visible {\n  outline: 2px solid #248574;\n  outline-offset: 2px;\n}\n.diarias-react button:disabled {\n  opacity: 0.55;\n  cursor: default;\n}\n.diarias-react button[aria-busy="true"] {\n  cursor: progress;\n}\n.diarias-react button[aria-busy="true"]::before {\n  animation: diarias-react-spin 0.7s linear infinite;\n}\n\n@keyframes diarias-react-spin {\n  to {\n    transform: rotate(1turn);\n  }\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .diarias-react button[aria-busy="true"]::before {\n    animation: none;\n  }\n}\n\n.diarias-react [role="status"] {\n  min-inline-size: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.diarias-react [data-tone="success"] {\n  color: var(--diarias-ok, #17634f);\n}\n.diarias-react [data-tone="warning"] {\n  color: var(--diarias-warning, #80571c);\n}\n.dark .diarias-react {\n  --diarias-ok: #91dbc4;\n  --diarias-warning: #f4ce95;\n}\n\ninput[data-diarias-react-green] {\n  background-color: #d4edda !important;\n  border-color: #28a745 !important;\n  color: #14532d !important;\n}\n';
+  var style_default = '[data-diarias-react-lottery] {\n  display: grid !important;\n  grid-template-columns: max-content minmax(1.65rem, 1fr);\n  align-items: center;\n  column-gap: 6px;\n}\n\n[data-diarias-react-lottery] > .font-medium {\n  grid-row: 1;\n  grid-column: 1 / -1;\n}\n\n[data-diarias-react-lottery] > [data-slot="badge"] {\n  grid-area: 2 / 1;\n  margin-block-start: 0;\n}\n\n[data-diarias-react-lottery] > .diarias-react {\n  grid-area: 2 / 2;\n  display: flex;\n  flex-wrap: nowrap;\n  align-items: center;\n  gap: 7px;\n  font-size: 0.69rem;\n}\n\n.diarias-react button {\n  display: inline-grid;\n  flex: none;\n  place-items: center;\n  width: 1.65rem;\n  height: 1.65rem;\n  padding: 0;\n  border: 1px solid #9dbdb7;\n  border-radius: 6px;\n  background: #eff7f5;\n  color: #25594e;\n  cursor: pointer;\n  transition:\n    background-color 130ms ease-out,\n    border-color 130ms ease-out,\n    color 130ms ease-out;\n}\n\n.diarias-react-icon {\n  position: relative;\n  box-sizing: border-box;\n  width: 11px;\n  height: 11px;\n  border: 1.5px solid currentColor;\n  border-inline-end-color: transparent;\n  border-radius: 50%;\n  transform: rotate(-32deg);\n}\n\n.diarias-react-icon::after {\n  content: "";\n  position: absolute;\n  top: -2px;\n  right: -1px;\n  width: 4px;\n  height: 4px;\n  border-right: 1.5px solid currentColor;\n  border-bottom: 1.5px solid currentColor;\n}\n\n.diarias-react button:hover:not(:disabled, [data-diarias-react-filled]) {\n  border-color: #77a79d;\n  background: #e2f1ed;\n}\n.diarias-react button:focus-visible {\n  outline: 2px solid #248574;\n  outline-offset: 2px;\n}\n.diarias-react button:disabled {\n  opacity: 0.55;\n  cursor: default;\n}\n.diarias-react button[aria-busy="true"] {\n  border-color: #81ada2;\n  background: #e4f2ee;\n  color: #1c6256;\n  cursor: progress;\n  opacity: 1;\n}\n.diarias-react button[aria-busy="true"] .diarias-react-icon {\n  width: 14px;\n  height: 14px;\n  border: 2px solid #a1c8be;\n  border-top-color: currentColor;\n  transform: none;\n  animation: diarias-react-spin 0.86s linear infinite;\n}\n\n.diarias-react button[data-diarias-react-filled] {\n  border-color: #80b39c;\n  background: #e8f5eb;\n  color: #17634f;\n}\n\n.diarias-react button[data-diarias-react-filled] .diarias-react-icon {\n  width: 10px;\n  height: 6px;\n  border: 0;\n  border-left: 2px solid;\n  border-bottom: 2px solid;\n  border-radius: 0;\n  transform: translateY(-1px) rotate(-45deg);\n}\n\n.diarias-react\n  button:is([aria-busy="true"], [data-diarias-react-filled])\n  .diarias-react-icon::after {\n  content: none;\n}\n\n@keyframes diarias-react-spin {\n  to {\n    transform: rotate(1turn);\n  }\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .diarias-react button {\n    transition: none;\n  }\n  .diarias-react button[aria-busy="true"] .diarias-react-icon {\n    animation: none;\n  }\n}\n\n.diarias-react [role="status"] {\n  min-inline-size: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.diarias-react [data-tone="success"] {\n  color: var(--diarias-ok, #17634f);\n}\n.diarias-react [data-tone="warning"] {\n  color: var(--diarias-warning, #80571c);\n}\n.dark .diarias-react {\n  --diarias-ok: #91dbc4;\n  --diarias-warning: #f4ce95;\n}\n\ninput[data-diarias-react-green] {\n  background-color: #d4edda !important;\n  border-color: #28a745 !important;\n  color: #14532d !important;\n}\n';
 
   // src/main.js
   var central = createCentralAdapter(document, window, scheduleRender);

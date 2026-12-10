@@ -31,23 +31,42 @@
   width: 1.65rem;
   height: 1.65rem;
   padding: 0;
-  border: 1px solid #77b5a5;
+  border: 1px solid #9dbdb7;
   border-radius: 6px;
-  background: #edf7f4;
-  color: #214d41;
+  background: #eff7f5;
+  color: #25594e;
   cursor: pointer;
+  transition:
+    background-color 130ms ease-out,
+    border-color 130ms ease-out,
+    color 130ms ease-out;
 }
 
-.diarias-react button::before {
-  content: "↻";
-  display: block;
-  font:
-    600 1rem/1 system-ui,
-    sans-serif;
+.diarias-react-icon {
+  position: relative;
+  box-sizing: border-box;
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  transform: rotate(-32deg);
 }
 
-.diarias-react button:hover:not(:disabled) {
-  background: #d7eee6;
+.diarias-react-icon::after {
+  content: "";
+  position: absolute;
+  top: -2px;
+  right: -1px;
+  width: 4px;
+  height: 4px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+}
+
+.diarias-react button:hover:not(:disabled, [data-diarias-react-filled]) {
+  border-color: #77a79d;
+  background: #e2f1ed;
 }
 .diarias-react button:focus-visible {
   outline: 2px solid #248574;
@@ -58,10 +77,41 @@
   cursor: default;
 }
 .diarias-react button[aria-busy="true"] {
+  border-color: #81ada2;
+  background: #e4f2ee;
+  color: #1c6256;
   cursor: progress;
+  opacity: 1;
 }
-.diarias-react button[aria-busy="true"]::before {
-  animation: diarias-react-spin 0.7s linear infinite;
+.diarias-react button[aria-busy="true"] .diarias-react-icon {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #a1c8be;
+  border-top-color: currentColor;
+  transform: none;
+  animation: diarias-react-spin 0.86s linear infinite;
+}
+
+.diarias-react button[data-diarias-react-filled] {
+  border-color: #80b39c;
+  background: #e8f5eb;
+  color: #17634f;
+}
+
+.diarias-react button[data-diarias-react-filled] .diarias-react-icon {
+  width: 10px;
+  height: 6px;
+  border: 0;
+  border-left: 2px solid;
+  border-bottom: 2px solid;
+  border-radius: 0;
+  transform: translateY(-1px) rotate(-45deg);
+}
+
+.diarias-react
+  button:is([aria-busy="true"], [data-diarias-react-filled])
+  .diarias-react-icon::after {
+  content: none;
 }
 
 @keyframes diarias-react-spin {
@@ -71,7 +121,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .diarias-react button[aria-busy="true"]::before {
+  .diarias-react button {
+    transition: none;
+  }
+  .diarias-react button[aria-busy="true"] .diarias-react-icon {
     animation: none;
   }
 }

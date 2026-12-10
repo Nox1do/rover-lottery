@@ -1,6 +1,6 @@
-# Diarias React 0.0.3
+# Diarias React 0.0.4
 
-Userscript independiente para **Firefox y Tampermonkey**. En Central, carga la fecha de hoy con **Buscar**. Usa el ícono de recarga a la derecha del código de **SALV 11AM** o **SALV 9PM** para llenar **1era**. El botón consulta primero Tini Tiempos y usa Apostemos si hace falta. El ícono gira mientras consulta y la casilla se resalta en verde por dos segundos cuando Central retiene el resultado. La revisión y la publicación se hacen desde Central.
+Userscript independiente para **Firefox y Tampermonkey**. En Central, carga la fecha de hoy con **Buscar**. Usa el ícono de recarga a la derecha del código de **SALV 11AM** o **SALV 9PM** para llenar **1era**. El botón consulta primero Tini Tiempos y usa Apostemos si hace falta. Un anillo verde gira mientras consulta. Al llenar el resultado, el botón muestra una marca y la casilla se resalta en verde durante dos segundos. Pasa el cursor sobre «Llenado» para ver la fuente. La revisión y la publicación se hacen desde Central.
 
 [Instalar Diarias React](https://raw.githubusercontent.com/Nox1do/rover-lottery/salv-llenar-tini-apostemos/Diarias-react/Diarias-React.user.js)
 

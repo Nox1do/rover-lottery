@@ -135,6 +135,36 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.diarias-react [aria-describedby^="diarias-react-source-"] {
+  cursor: help;
+  text-decoration: underline dotted #8797aa;
+  text-underline-offset: 3px;
+}
+
+.diarias-react [aria-describedby^="diarias-react-source-"]:focus-visible {
+  outline: 2px solid #248574;
+  outline-offset: 2px;
+}
+
+.diarias-react-source {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: #25364c;
+  color: #fff;
+  box-shadow: 0 2px 8px #18283929;
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+.diarias-react-source strong {
+  font-weight: 700;
+}
+
 .diarias-react [data-tone="success"] {
   color: var(--diarias-ok, #17634f);
 }

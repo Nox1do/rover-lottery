@@ -1,11 +1,13 @@
 import { normalizeLabel } from "../../Mango-react/src/helpers.js";
 import { lookupSalv, SALV_DRAWS } from "./salv-sources.js";
+import { createSourceTooltip } from "./source-tooltip.js";
 
 const HIGHLIGHT_MS = 2000;
 export function createSalvButtons(central, doc, { request, parseHtml }) {
   const buttons = new Map();
   const pending = new Set();
   const feedback = new Map();
+  const fills = new Map();
   const highlighted = new Map();
 
   function highlight(code, input) {
@@ -18,17 +20,12 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
     } else highlighted.delete(code);
   }
 
-  function display(
-    code,
-    message,
-    { tone = "", fill = null, title = message } = {},
-  ) {
+  function display(code, message, { tone = "", title = message } = {}) {
     feedback.set(code, {
       message,
       title,
       tone,
       date: central.view().selectedDate,
-      fill,
     });
     sync();
   }
@@ -67,20 +64,19 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
       // The fill adapter checks permissions, edits, native conflicts and the
       // values React retains. The existing publish action stays with the user.
       const filled = await central.fill(code, expected, snap);
-      if (filled) central.assert(snap);
       if (!filled) {
         display(code, "Revisa la fila", { tone: "warning" });
         return;
       }
-      display(code, "Llenado", {
-        tone: "success",
-        title: `Llenado · ${result.source}`,
-        fill: {
-          value: result.value,
-          epoch: snap.epoch,
-          until: Date.now() + HIGHLIGHT_MS,
-        },
+      central.assert(snap);
+      fills.set(code, {
+        ...result,
+        date: snap.date,
+        server: snap.server,
+        epoch: snap.epoch,
+        until: Date.now() + HIGHLIGHT_MS,
       });
+      display(code, "Llenado", { tone: "success" });
       setTimeout(sync, HIGHLIGHT_MS);
     } catch (error) {
       display(
@@ -95,7 +91,7 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
   }
 
   function sync() {
-    const { active, selectedDate } = central.view();
+    const { active, selectedDate, server } = central.view();
     const snap = active ? central.snapshot() : null;
     for (const [code, draw] of Object.entries(SALV_DRAWS)) {
       const row = active ? central.find(code) : null;
@@ -107,6 +103,7 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
       let ui = buttons.get(code);
       if (!badge || normalizeLabel(row.name) !== draw.name) {
         highlight(code);
+        ui?.source.setSource("");
         ui?.host?.removeAttribute("data-diarias-react-lottery");
         ui?.container.remove();
         buttons.delete(code);
@@ -127,8 +124,9 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
         button.append(icon);
         const status = doc.createElement("span");
         status.setAttribute("role", "status");
-        container.append(button, status);
-        ui = { container, button, status, host: null };
+        const source = createSourceTooltip(doc, status, code);
+        container.append(button, status, source.tooltip);
+        ui = { container, button, status, source, host: null };
         buttons.set(code, ui);
       }
       const host = badge.parentElement;
@@ -144,24 +142,33 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
         ui.button.setAttribute("aria-busy", busy);
       const disabled = processing || row.processed !== false;
       if (ui.button.disabled !== disabled) ui.button.disabled = disabled;
+      let fill = fills.get(code);
+      if (fill && (fill.date !== selectedDate || fill.server !== server)) {
+        fill = null;
+      } else if (fill && fill.value !== row.fields.primera) {
+        fills.delete(code);
+        fill = null;
+      }
       let state = feedback.get(code);
       if (
         state &&
-        (state.date !== selectedDate ||
-          (state.fill && state.fill.value !== row.fields.primera))
+        (state.date !== selectedDate || (state.tone === "success" && !fill))
       ) {
         feedback.delete(code);
         state = null;
       }
       const message = row.processed ? "Procesada" : state?.message || "";
       if (ui.status.textContent !== message) ui.status.textContent = message;
-      const title = row.processed ? message : state?.title || "";
+      const source =
+        row.processed || state?.tone === "success" ? fill?.source || "" : "";
+      const title = row.processed || source ? "" : state?.title || "";
       if (ui.status.title !== title) ui.status.title = title;
+      ui.source.setSource(source);
       const tone = row.processed ? "" : state?.tone || "";
       if (ui.status.dataset.tone !== tone) ui.status.dataset.tone = tone;
-      const fill = state?.fill;
       const justFilled = Boolean(
         !processing &&
+          state?.tone === "success" &&
           fill &&
           snap?.epoch === fill.epoch &&
           Date.now() < fill.until &&

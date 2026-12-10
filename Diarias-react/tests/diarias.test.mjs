@@ -157,8 +157,13 @@ async function setup(
               segunda: "X",
               tercera: "X",
               procesado: processedAm,
+              ...window.processedDraws?.["11AM"],
             },
-            "NY-AM": { nombre: "SALV 9PM", abrev: "SALV-9PM" },
+            "NY-AM": {
+              nombre: "SALV 9PM",
+              abrev: "SALV-9PM",
+              ...window.processedDraws?.["9PM"],
+            },
             "NY-BP": { nombre: "SALV 3PM", abrev: "SALV-3PM" },
           }),
         { date: fecha, processedAm },
@@ -232,6 +237,10 @@ test("el icono queda al lado del código con estado visible en una columna estre
     })
     .waitFor();
   assert.equal(await button(page, "11AM").isDisabled(), true);
+  assert.equal(
+    await status(page, "11AM").getAttribute("aria-describedby"),
+    null,
+  );
   await button(page, "9PM").click();
   await page.getByText("Sin resultado", { exact: true }).waitFor();
   await assertInlineButton(page, "11AM");
@@ -241,7 +250,7 @@ test("el icono queda al lado del código con estado visible en una columna estre
 test("instalación propia, consultas prioritarias y animación por sorteo", async (t) => {
   const page = await setup(t, { holdApostemos: true });
   assert.match(script, /^\/\/ @name +Diarias React$/m);
-  assert.match(script, /^\/\/ @version +0\.0\.4$/m);
+  assert.match(script, /^\/\/ @version +0\.0\.5$/m);
   assert.doesNotMatch(
     script,
     /GM_getValue|mango_react_token|loteriasrovers\.workers\.dev/,
@@ -267,10 +276,13 @@ test("instalación propia, consultas prioritarias y animación por sorteo", asyn
   assert.equal(await animation(pm), "none");
   await assertInlineButton(page, "11AM");
   await page.getByText("Llenado", { exact: true }).waitFor();
+  await status(page, "11AM").hover();
   assert.equal(
-    await status(page, "11AM").getAttribute("title"),
-    "Llenado · Tini Tiempos",
+    await page.getByRole("tooltip").locator("strong").textContent(),
+    "Tini Tiempos",
   );
+  await page.keyboard.press("Escape");
+  assert.equal(await page.getByRole("tooltip").count(), 0);
   assert.equal(await am.getAttribute("aria-busy"), "false");
   assert.notEqual(await am.getAttribute("data-diarias-react-filled"), null);
   assert.equal(await iconStyle(am, "borderBottomWidth"), "2px");
@@ -293,8 +305,12 @@ test("instalación propia, consultas prioritarias y animación por sorteo", asyn
   assert.equal(await status(page, "9PM").textContent(), "Buscando…");
   assert.equal(await animation(pm), "diarias-react-spin");
   await page.evaluate(() => releaseApostemos());
-  await page.locator('[role="status"][title="Llenado · Apostemos"]').waitFor();
-  assert.equal(await status(page, "9PM").textContent(), "Llenado");
+  await status(page, "9PM").filter({ hasText: "Llenado" }).waitFor();
+  await status(page, "9PM").hover();
+  assert.equal(
+    await page.getByRole("tooltip").locator("strong").textContent(),
+    "Apostemos",
+  );
   assert.equal(await rowInputs(page, "9PM").first().inputValue(), "08");
   assert.notEqual(
     await rowInputs(page, "9PM")
@@ -310,6 +326,57 @@ test("instalación propia, consultas prioritarias y animación por sorteo", asyn
   await highlight.waitFor({ state: "detached" });
   assert.equal(await am.getAttribute("data-diarias-react-filled"), null);
   assert.equal(await rowInputs(page, "11AM").first().inputValue(), "00");
+});
+
+test("Procesada conserva la fuente en negrita mientras coincide el número", async (t) => {
+  const page = await setup(t);
+  for (const draw of ["11AM", "9PM"]) {
+    await button(page, draw).click();
+    await status(page, draw).filter({ hasText: "Llenado" }).waitFor();
+  }
+  await page.evaluate(() => {
+    window.processedDraws = {
+      "11AM": { primera: "00", procesado: true },
+      "9PM": { primera: "08", procesado: true },
+    };
+  });
+  const search = page.getByRole("button", { name: "Buscar", exact: true });
+  await search.click();
+  for (const [draw, source] of [
+    ["11AM", "Tini Tiempos"],
+    ["9PM", "Apostemos"],
+  ]) {
+    const processed = status(page, draw).filter({ hasText: "Procesada" });
+    await processed.waitFor();
+    assert.equal(await button(page, draw).isDisabled(), true);
+    await processed.focus();
+    const tip = page.getByRole("tooltip");
+    assert.equal(await tip.textContent(), source);
+    assert.equal(
+      await tip
+        .locator("strong")
+        .evaluate((el) => getComputedStyle(el).fontWeight),
+      "700",
+    );
+    await page.keyboard.press("Escape");
+    assert.equal(await tip.count(), 0);
+  }
+  await page.evaluate(() => {
+    window.processedDraws["9PM"].primera = "09";
+  });
+  await search.click();
+  await rowInputs(page, "9PM")
+    .first()
+    .and(page.locator('input[value="09"]'))
+    .waitFor();
+  await status(page, "9PM")
+    .and(page.locator('[role="status"]:not([aria-describedby])'))
+    .waitFor();
+  assert.equal(
+    await status(page, "9PM").getAttribute("aria-describedby"),
+    null,
+  );
+  assert.equal(await status(page, "9PM").textContent(), "Procesada");
 });
 
 for (const [label, order] of [

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Diarias React
 // @namespace    https://github.com/Nox1do/rover-lottery/Diarias-react
-// @version      0.0.7
+// @version      0.0.8
 // @description  Llena los resultados de SALV 11AM y SALV 9PM en Central.
 // @match        https://central.roversport.net/*
 // @connect      tini.algorym.cloud
@@ -1360,14 +1360,34 @@
         highlighted.set(code, input);
       } else highlighted.delete(code);
     }
-    function display(code, message, { tone = "", title = message } = {}) {
+    function display(code, message, { tone = "", title = message, verified, epoch } = {}) {
       feedback.set(code, {
         message,
         title,
         tone,
-        date: central2.view().selectedDate
+        date: central2.view().selectedDate,
+        processed: central2.find(code)?.processed,
+        verified,
+        epoch
       });
       sync();
+    }
+    async function stageCorrection(code, row, value, snap) {
+      const input = row.inputs.primera;
+      const nativeProcess = row.el.querySelector('button[title="Procesar"]');
+      if (central2.view().readOnly || central2.hasConflict(code, snap) || !nativeProcess?.matches(":enabled") || !input.isConnected || input.matches(":disabled") || input.readOnly)
+        return false;
+      const win = doc.defaultView;
+      const setter = Object.getOwnPropertyDescriptor(
+        win.HTMLInputElement.prototype,
+        "value"
+      ).set;
+      setter.call(input, value);
+      input.dispatchEvent(new win.Event("input", { bubbles: true }));
+      await sleep(35);
+      central2.assert(snap);
+      const latest = central2.find(code);
+      return latest?.processed === true && equalFields(latest.fields, { ...row.fields, primera: value });
     }
     async function fillRow(code) {
       if (pending.has(code)) return;
@@ -1379,10 +1399,15 @@
         });
         return;
       }
+      const processed = central2.find(code)?.processed === true;
+      const keys = processed ? FIELD_NAMES : ["primera"];
+      const purpose = processed ? "recheck" : "fill";
       const guard = () => {
         central2.assert(snap);
-        if (central2.rowBlock(code, ["primera"], snap))
+        const row = central2.find(code);
+        if (row?.processed !== processed || normalizeLabel(row.name) !== SALV_DRAWS[code].name || central2.rowBlock(code, keys, snap, purpose) || processed && !equalFields(row.fields, snap.persisted.get(code)))
           throw Error("fila_no_disponible");
+        return row;
       };
       pending.add(code);
       try {
@@ -1398,8 +1423,16 @@
           display(code, "Sin resultado", { tone: "warning" });
           return;
         }
-        const expected = { primera: result.value };
-        const filled = await central2.fill(code, expected, snap);
+        const row = guard();
+        if (processed && row.fields.primera === result.value) {
+          display(code, "Coincide", {
+            tone: "success",
+            verified: result,
+            epoch: snap.epoch
+          });
+          return;
+        }
+        const filled = processed ? await stageCorrection(code, row, result.value, snap) : await central2.fill(code, { primera: result.value }, snap);
         if (!filled) {
           display(code, "Revisa la fila", { tone: "warning" });
           return;
@@ -1413,7 +1446,7 @@
           until: Date.now() + HIGHLIGHT_MS
         });
         saveFills();
-        display(code, "Llenado", { tone: "success" });
+        display(code, "Llenado", { tone: "success", epoch: snap.epoch });
         setTimeout(sync, HIGHLIGHT_MS);
       } catch (error) {
         display(
@@ -1480,7 +1513,7 @@
         const busy = String(processing);
         if (ui.button.getAttribute("aria-busy") !== busy)
           ui.button.setAttribute("aria-busy", busy);
-        const disabled = processing || row.processed !== false;
+        const disabled = processing || row.processed === null;
         if (ui.button.disabled !== disabled) ui.button.disabled = disabled;
         let fill = fills.get(code);
         if (fill && (fill.date !== selectedDate || fill.server !== server)) {
@@ -1493,22 +1526,22 @@
           fill = null;
         }
         let state = feedback.get(code);
-        if (state && (state.date !== selectedDate || state.tone === "success" && !fill)) {
+        if (state && (state.date !== selectedDate || state.processed !== row.processed || state.processed && state.epoch !== void 0 && snap && state.epoch !== snap.epoch || (state.verified ? state.verified.value !== row.fields.primera : state.tone === "success" && !fill))) {
           feedback.delete(code);
           state = null;
         }
-        const message = row.processed ? "Procesada" : state?.message || "";
+        const message = state?.message || (row.processed ? "Procesada" : "");
         if (ui.status.textContent !== message) ui.status.textContent = message;
-        const source = row.processed ? fill?.source || "Fuente no registrada" : state?.tone === "success" ? fill.source : "";
-        const title = row.processed || source ? "" : state?.title || "";
+        const source = processing ? "" : fill?.source || (state?.verified ? `Verificado en ${state.verified.source}` : row.processed ? "Fuente no registrada" : "");
+        const title = source ? "" : state?.title || "";
         if (ui.status.title !== title) ui.status.title = title;
-        const hint = row.processed || source ? "" : `Llenar ${draw.name}`;
+        const hint = source ? "" : `Llenar ${draw.name}`;
         if (ui.button.title !== hint) ui.button.title = hint;
         ui.source.setSource(source);
-        const tone = row.processed ? "" : state?.tone || "";
+        const tone = state?.tone || "";
         if (ui.status.dataset.tone !== tone) ui.status.dataset.tone = tone;
         const justFilled = Boolean(
-          !processing && state?.tone === "success" && fill && snap?.epoch === fill.epoch && Date.now() < fill.until && row.processed === false && !central2.isDirty(code)
+          !processing && state?.tone === "success" && !state.verified && fill && snap?.epoch === fill.epoch && Date.now() < fill.until && (row.processed || !central2.isDirty(code))
         );
         ui.button.toggleAttribute("data-diarias-react-filled", justFilled);
         highlight(code, justFilled ? row.inputs.primera : null);

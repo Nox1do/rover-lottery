@@ -1,4 +1,10 @@
-import { normalizeLabel, parseDate } from "../../Mango-react/src/helpers.js";
+import {
+  equalFields,
+  FIELD_NAMES,
+  normalizeLabel,
+  parseDate,
+  sleep,
+} from "../../Mango-react/src/helpers.js";
 import { lookupSalv, SALV_DRAWS } from "./salv-sources.js";
 import { createSourceTooltip } from "./source-tooltip.js";
 
@@ -64,14 +70,51 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
     } else highlighted.delete(code);
   }
 
-  function display(code, message, { tone = "", title = message } = {}) {
+  function display(
+    code,
+    message,
+    { tone = "", title = message, verified, epoch } = {},
+  ) {
     feedback.set(code, {
       message,
       title,
       tone,
       date: central.view().selectedDate,
+      processed: central.find(code)?.processed,
+      verified,
+      epoch,
     });
     sync();
+  }
+
+  async function stageCorrection(code, row, value, snap) {
+    const input = row.inputs.primera;
+    const nativeProcess = row.el.querySelector('button[title="Procesar"]');
+    if (
+      central.view().readOnly ||
+      central.hasConflict(code, snap) ||
+      !nativeProcess?.matches(":enabled") ||
+      !input.isConnected ||
+      input.matches(":disabled") ||
+      input.readOnly
+    )
+      return false;
+
+    const win = doc.defaultView;
+    const setter = Object.getOwnPropertyDescriptor(
+      win.HTMLInputElement.prototype,
+      "value",
+    ).set;
+    setter.call(input, value);
+    // Use Central's existing input handler so the local edit follows its own rules.
+    input.dispatchEvent(new win.Event("input", { bubbles: true }));
+    await sleep(35);
+    central.assert(snap);
+    const latest = central.find(code);
+    return (
+      latest?.processed === true &&
+      equalFields(latest.fields, { ...row.fields, primera: value })
+    );
   }
 
   async function fillRow(code) {
@@ -84,10 +127,20 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
       });
       return;
     }
+    const processed = central.find(code)?.processed === true;
+    const keys = processed ? FIELD_NAMES : ["primera"];
+    const purpose = processed ? "recheck" : "fill";
     const guard = () => {
       central.assert(snap);
-      if (central.rowBlock(code, ["primera"], snap))
+      const row = central.find(code);
+      if (
+        row?.processed !== processed ||
+        normalizeLabel(row.name) !== SALV_DRAWS[code].name ||
+        central.rowBlock(code, keys, snap, purpose) ||
+        (processed && !equalFields(row.fields, snap.persisted.get(code)))
+      )
         throw Error("fila_no_disponible");
+      return row;
     };
     pending.add(code);
     try {
@@ -104,10 +157,18 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
         display(code, "Sin resultado", { tone: "warning" });
         return;
       }
-      const expected = { primera: result.value };
-      // The fill adapter checks permissions, edits, native conflicts and the
-      // values React retains. The existing publish action stays with the user.
-      const filled = await central.fill(code, expected, snap);
+      const row = guard();
+      if (processed && row.fields.primera === result.value) {
+        display(code, "Coincide", {
+          tone: "success",
+          verified: result,
+          epoch: snap.epoch,
+        });
+        return;
+      }
+      const filled = processed
+        ? await stageCorrection(code, row, result.value, snap)
+        : await central.fill(code, { primera: result.value }, snap);
       if (!filled) {
         display(code, "Revisa la fila", { tone: "warning" });
         return;
@@ -121,7 +182,7 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
         until: Date.now() + HIGHLIGHT_MS,
       });
       saveFills();
-      display(code, "Llenado", { tone: "success" });
+      display(code, "Llenado", { tone: "success", epoch: snap.epoch });
       setTimeout(sync, HIGHLIGHT_MS);
     } catch (error) {
       display(
@@ -191,7 +252,7 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
       const busy = String(processing);
       if (ui.button.getAttribute("aria-busy") !== busy)
         ui.button.setAttribute("aria-busy", busy);
-      const disabled = processing || row.processed !== false;
+      const disabled = processing || row.processed === null;
       if (ui.button.disabled !== disabled) ui.button.disabled = disabled;
       let fill = fills.get(code);
       if (fill && (fill.date !== selectedDate || fill.server !== server)) {
@@ -211,33 +272,44 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
       let state = feedback.get(code);
       if (
         state &&
-        (state.date !== selectedDate || (state.tone === "success" && !fill))
+        (state.date !== selectedDate ||
+          state.processed !== row.processed ||
+          (state.processed &&
+            state.epoch !== undefined &&
+            snap &&
+            state.epoch !== snap.epoch) ||
+          (state.verified
+            ? state.verified.value !== row.fields.primera
+            : state.tone === "success" && !fill))
       ) {
         feedback.delete(code);
         state = null;
       }
-      const message = row.processed ? "Procesada" : state?.message || "";
+      const message = state?.message || (row.processed ? "Procesada" : "");
       if (ui.status.textContent !== message) ui.status.textContent = message;
-      const source = row.processed
-        ? fill?.source || "Fuente no registrada"
-        : state?.tone === "success"
-          ? fill.source
-          : "";
-      const title = row.processed || source ? "" : state?.title || "";
+      const source = processing
+        ? ""
+        : fill?.source ||
+          (state?.verified
+            ? `Verificado en ${state.verified.source}`
+            : row.processed
+              ? "Fuente no registrada"
+              : "");
+      const title = source ? "" : state?.title || "";
       if (ui.status.title !== title) ui.status.title = title;
-      const hint = row.processed || source ? "" : `Llenar ${draw.name}`;
+      const hint = source ? "" : `Llenar ${draw.name}`;
       if (ui.button.title !== hint) ui.button.title = hint;
       ui.source.setSource(source);
-      const tone = row.processed ? "" : state?.tone || "";
+      const tone = state?.tone || "";
       if (ui.status.dataset.tone !== tone) ui.status.dataset.tone = tone;
       const justFilled = Boolean(
         !processing &&
           state?.tone === "success" &&
+          !state.verified &&
           fill &&
           snap?.epoch === fill.epoch &&
           Date.now() < fill.until &&
-          row.processed === false &&
-          !central.isDirty(code),
+          (row.processed || !central.isDirty(code)),
       );
       ui.button.toggleAttribute("data-diarias-react-filled", justFilled);
       highlight(code, justFilled ? row.inputs.primera : null);

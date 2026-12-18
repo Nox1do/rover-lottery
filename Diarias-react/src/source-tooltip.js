@@ -1,6 +1,6 @@
 let dismissActive;
 
-export function createSourceTooltip(doc, code, { status, buttonArea, button }) {
+export function createSourceTooltip(doc, code, { status, buttonArea, button, beforeOpen }) {
   const win = doc.defaultView;
   const tooltip = doc.createElement("span");
   tooltip.id = `diarias-react-source-${code}`;
@@ -38,6 +38,8 @@ export function createSourceTooltip(doc, code, { status, buttonArea, button }) {
   }
 
   function open() {
+    // React can update input.value without an attribute mutation or event.
+    beforeOpen();
     win.clearTimeout(timer);
     if (!label.textContent || !tooltip.isConnected) return;
     if (!tooltip.matches(":popover-open")) {

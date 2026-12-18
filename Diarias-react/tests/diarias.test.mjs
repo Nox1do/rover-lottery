@@ -6,7 +6,7 @@ import { build } from "esbuild";
 import { firefox } from "playwright";
 import { clockSource } from "../../Mango-react/tests/time.mjs";
 
-const script = await readFile("Diarias-React-Tennessee-0.0.9-test.5.user.js", "utf8");
+const script = await readFile("Diarias-React-Tennessee-0.0.9-test.6.user.js", "utf8");
 const mango = await readFile(
   "../Mango-react/Mango-Rover-React.user.js",
   "utf8",
@@ -16,6 +16,14 @@ const fixtureSource = (
 ).replace(
   /(<div className="font-medium">\{r\.nombre\}<\/div>\s*<span data-slot="badge">\{r\.abrev\}<\/span>)/,
   '<div className="cursor-default">$1</div>',
+).replace(
+  "    setValues((local) =>",
+  "    const paint = () => setValues((local) =>",
+).replace(
+  "    previous.current = { date: data.fecha, values: incoming };",
+  `    if (window.fxHoldSalvValues) window.releaseSalvValues = paint;
+    else paint();
+    previous.current = { date: data.fecha, values: incoming };`,
 ).replace(
   /const body = await fetch\("\/api\/loteria\/resultadosLoteria2", \{[\s\S]*?return r\.json\(\);\n      \}\);/,
   String.raw`const historical = date === "26 oct 2026", mode = historical ? window.fxHistoryTransport : "";
@@ -352,7 +360,7 @@ test("el icono queda al lado del código con estado visible en una columna estre
 test("instalación propia, consultas prioritarias y animación por sorteo", async (t) => {
   const page = await setup(t, { holdApostemos: true });
   assert.match(script, /^\/\/ @name +Diarias React \(Tennessee · Prueba\)$/m);
-  assert.match(script, /^\/\/ @version +0\.0\.9-test\.5$/m);
+  assert.match(script, /^\/\/ @version +0\.0\.9-test\.6$/m);
   assert.doesNotMatch(
     script,
     /GM_getValue|mango_react_token|loteriasrovers\.workers\.dev/,
@@ -489,6 +497,79 @@ test("Procesada conserva la fuente en negrita al recargar la pestaña", async (t
     "Fuente no registrada",
   );
   assert.equal(await status(page, "9PM").textContent(), "Procesada");
+});
+
+
+test("SALV: durante el repintado al recargar no inventa ni descarta la fuente; el tooltip abierto sigue la casilla", async (t) => {
+  const processedDraws = {};
+  const page = await setup(t, { processedDraws });
+  await button(page, "11AM").click();
+  await status(page, "11AM").filter({ hasText: "Llenado" }).waitFor();
+  processedDraws["11AM"] = { primera: "00", procesado: true };
+  await page.addInitScript(() => { window.fxHoldSalvValues = true; });
+  await page.reload();
+  await page.getByRole("button", { name: "Buscar", exact: true }).click();
+  await page.waitForFunction(() => typeof window.releaseSalvValues === "function");
+  await status(page, "11AM").filter({ hasText: "Procesada" }).hover();
+  const tip = page.getByRole("tooltip").locator("strong");
+  assert.equal(await rowInputs(page, "11AM").first().inputValue(), "");
+  assert.equal(await tip.textContent(), "Fuente sin confirmar");
+  await page.evaluate(() => window.releaseSalvValues());
+  await tip.filter({ hasText: /^Tini Tiempos$/ }).waitFor();
+  assert.equal(await rowInputs(page, "11AM").first().inputValue(), "00");
+  assert.deepEqual(await page.evaluate(() => window.sourceRequests), []);
+});
+
+test("SALV: al abrir con el teclado o el puntero relee la casilla, aunque solo cambie su propiedad value", async (t) => {
+  const processedDraws = { "11AM": { primera: "00", procesado: true } };
+  const page = await setup(t, { processedDraws });
+  await page.evaluate(() => sessionStorage.setItem("diarias-react.sources.v1",
+    JSON.stringify({"SALV-11AM": {server:"PRINCIPAL", date:"2026-10-27", value:"00", source:"Tini Tiempos"}})));
+  await page.reload();
+  await page.getByRole("button", { name: "Buscar", exact: true }).click();
+  const label = page.locator("#diarias-react-source-SALV-11AM strong");
+  await label.filter({hasText:/^Tini Tiempos$/}).waitFor({state:"attached"});
+  // A property-only repaint does not fire input/change or reflect an HTML attribute.
+  for (const [event, value, expected] of [["focus","01","Fuente no registrada"], ["pointerenter","00","Tini Tiempos"]]) {
+    const actual = await status(page,"11AM").evaluate((el, {event, value}) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el.closest("tr").querySelector("input"), value);
+      if(event === "focus") el.focus(); else el.dispatchEvent(new PointerEvent(event));
+      const tip = document.querySelector("#diarias-react-source-SALV-11AM");
+      return tip.matches(":popover-open") ? tip.textContent : null;
+    }, {event, value});
+    assert.equal(actual,expected);
+    await page.keyboard.press("Escape");
+  }
+  assert.deepEqual(await page.evaluate(() => window.sourceRequests), []);
+});
+
+test("SALV: registros de otra fecha, código, servidor o fuente desconocida nunca atribuyen el mismo número", async (t) => {
+  const page = await setup(t, { processedDraws: { "11AM": { primera:"00", procesado:true }, "9PM": {primera:"00",procesado:true} } });
+  for(const [code, fields] of [
+    ["SALV-11AM",{date:"2026-10-26"}], ["SALV-9PM",{}],
+    ["SALV-11AM",{server:"SECUNDARIO"}], ["SALV-11AM",{source:"Origen sin verificar"}],
+  ]) {
+    await page.evaluate(({code, fields}) => sessionStorage.setItem("diarias-react.sources.v1", JSON.stringify({
+      [code]:{server:"PRINCIPAL", date:"2026-10-27",value:"00",source:"Tini Tiempos",...fields}
+    })),{code, fields});
+    await page.reload();
+    await page.getByRole("button",{name:"Buscar", exact:true}).click();
+    await status(page,"11AM").filter({hasText:"Procesada"}).hover();
+    assert.equal(await page.getByRole("tooltip").locator("strong").textContent(),"Fuente no registrada");
+    assert.deepEqual(await page.evaluate(()=>window.sourceRequests), []);
+  }
+});
+
+test("SALV: una verificación temporal no acredita el mismo número en otro servidor", async (t) => {
+  const processedDraws = { "11AM": { primera: "00", procesado: true } };
+  const page = await setup(t, { processedDraws });
+  await button(page,"11AM").click();
+  await status(page,"11AM").filter({hasText:"Coincide"}).waitFor();
+  await page.evaluate(() => window.fx.setServer("SECUNDARIO"));
+  await page.locator('button[title="Servidor cuyos datos se están viendo"] .truncate').filter({hasText:"SECUNDARIO"}).waitFor();
+  await status(page,"11AM").hover();
+  assert.equal(await page.getByRole("tooltip").textContent(),"Fuente no registrada");
+  assert.deepEqual(await page.evaluate(()=>window.sourceRequests), ["tini.algorym.cloud"]);
 });
 
 test("se puede consultar una fila procesada y preparar la corrección sin publicar", async (t) => {

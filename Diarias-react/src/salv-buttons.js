@@ -75,11 +75,13 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
     message,
     { tone = "", title = message, verified, epoch } = {},
   ) {
+    const { selectedDate, server } = central.view();
     feedback.set(code, {
       message,
       title,
       tone,
-      date: central.view().selectedDate,
+      date: selectedDate,
+      server,
       processed: central.find(code)?.processed,
       verified,
       epoch,
@@ -209,6 +211,7 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
       let ui = buttons.get(code);
       if (!badge || normalizeLabel(row.name) !== draw.name) {
         highlight(code);
+        ui?.watchValue.disconnect();
         ui?.source.setSource("");
         ui?.host?.removeAttribute("data-diarias-react-lottery");
         ui?.container.remove();
@@ -236,10 +239,18 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
           status,
           buttonArea,
           button,
+          beforeOpen: sync,
         });
         container.append(buttonArea, status, source.tooltip);
-        ui = { container, button, status, source, host: null };
+        const watchValue = new doc.defaultView.MutationObserver(sync);
+        ui = { container, button, status, source, watchValue, input: null, host: null };
         buttons.set(code, ui);
+      }
+      // Only these two SALV cells matter; do not observe the page or poll.
+      if (ui.input !== row.inputs.primera) {
+        ui.watchValue.disconnect();
+        ui.input = row.inputs.primera;
+        ui.watchValue.observe(ui.input, { attributes: true, attributeFilter: ["value"] });
       }
       const host = badge.parentElement;
       if (host !== ui.host) {
@@ -255,15 +266,17 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
       const disabled = processing || row.processed === null;
       if (ui.button.disabled !== disabled) ui.button.disabled = disabled;
       let fill = fills.get(code);
+      let awaitingValue = false;
       if (fill && (fill.date !== selectedDate || fill.server !== server)) {
         fill = null;
       } else if (fill && fill.value !== row.fields.primera) {
-        // React may be replacing the row while a new result is being loaded.
-        if (
-          !tableBusy &&
-          (fill.epoch !== undefined ||
-            snap?.persisted.get(code)?.primera === row.fields.primera)
-        ) {
+        // React can mark a row processed one render before it paints 1era.
+        // A blank input on its own neither confirms nor invalidates a receipt.
+        const confirmedDifference = !tableBusy &&
+          snap?.persisted.get(code)?.primera === row.fields.primera;
+        awaitingValue = row.processed === true && row.fields.primera === "" &&
+          !confirmedDifference && !central.isDirty(code);
+        if (!tableBusy && !awaitingValue && (fill.epoch !== undefined || confirmedDifference)) {
           fills.delete(code);
           saveFills();
         }
@@ -273,6 +286,7 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
       if (
         state &&
         (state.date !== selectedDate ||
+          state.server !== server ||
           state.processed !== row.processed ||
           (state.processed &&
             state.epoch !== undefined &&
@@ -293,7 +307,7 @@ export function createSalvButtons(central, doc, { request, parseHtml }) {
           (state?.verified
             ? `Verificado en ${state.verified.source}`
             : row.processed
-              ? "Fuente no registrada"
+              ? (awaitingValue ? "Fuente sin confirmar" : "Fuente no registrada")
               : "");
       const title = source ? "" : state?.title || "";
       if (ui.status.title !== title) ui.status.title = title;

@@ -6,7 +6,7 @@ import { build } from "esbuild";
 import { firefox } from "playwright";
 import { clockSource } from "../../Mango-react/tests/time.mjs";
 
-const script = await readFile("Diarias-React-Tennessee-0.0.9-test.3.user.js", "utf8");
+const script = await readFile("Diarias-React-Tennessee-0.0.9-test.4.user.js", "utf8");
 const mango = await readFile(
   "../Mango-react/Mango-Rover-React.user.js",
   "utf8",
@@ -16,6 +16,47 @@ const fixtureSource = (
 ).replace(
   /(<div className="font-medium">\{r\.nombre\}<\/div>\s*<span data-slot="badge">\{r\.abrev\}<\/span>)/,
   '<div className="cursor-default">$1</div>',
+).replace(
+  /const body = await fetch\("\/api\/loteria\/resultadosLoteria2", \{[\s\S]*?return r\.json\(\);\n      \}\);/,
+  String.raw`const historical = date === "26 oct 2026", mode = historical ? window.fxHistoryTransport : "";
+      const fecha = date === "27 oct 2026" ? "10/27/2026" : "10/26/2026";
+      const endpoint = "/api/loteria/resultadosLoteria2";
+      const headers = mode === "noHeader" ? {} : { "X-Servidor": server === "PRINCIPAL" ? "1" : "2" };
+      const opts = { method: "POST", headers, body: JSON.stringify({ fecha }) };
+      const loadOne = (mark) => {
+        const options = mark ? { ...opts, headers: { ...headers, "X-Fixture-Sequence": mark } } : opts;
+        let args = [endpoint, options];
+        if (mode === "request" || mode === "requestOverride") {
+          const requestOpts = mode === "requestOverride" ? { ...options, body: JSON.stringify({ fecha: "10/25/2026" }) } : options;
+          args = [new Request(new URL(endpoint, location.href), requestOpts)];
+          if (mode === "requestOverride") args.push({ body: options.body });
+        }
+        if (mode === "url") args = [new URL(endpoint, location.href), options];
+        if (mode === "params") args = [endpoint, { ...options, body: new URLSearchParams({ fecha }) }];
+        if (mode === "form") {
+          const body = new FormData();
+          body.append("fecha", fecha);
+          args = [endpoint, { ...options, body }];
+        }
+        if (mode === "wrongQuery") args = [endpoint + "?fecha=10%2F25%2F2026", options];
+        return fetch(...args).then((r) => {
+          if (!r.ok) throw Error("load failed");
+          return r.json();
+        });
+      };
+      const body = mode === "double"
+        ? await Promise.all([loadOne("old"), loadOne("new")]).then((items) => items[1])
+        : mode === "cached" ? window.fxCachedHistory : await loadOne();
+      if (mode === "lateDom") {
+        setBusy(false);
+        await new Promise((resolve) => setTimeout(resolve, 430));
+      }`,
+).replace(
+  '<button type="submit" disabled={busy}>',
+  '<button type={date === "26 oct 2026" && window.fxHistoryTransport === "button" ? "button" : "submit"} disabled={busy} onClick={(e) => { if(date==="26 oct 2026" && ["click", "clickSubmit", "button"].includes(window.fxHistoryTransport)) { if(window.fxHistoryTransport!=="clickSubmit") e.preventDefault(); load(); } }}>',
+).replace(
+  "          load();\n        }}",
+  '          if (!(date==="26 oct 2026" && window.fxHistoryTransport==="clickSubmit")) load();\n        }}',
 );
 const fixture = (
   await build({
@@ -85,9 +126,10 @@ function mockUserscript({ sources, delay, withMango, holdApostemos, tnResponses 
   window.tnRequests = [];
   window.tnURLs = [];
   window.tnEdits = [];
-  document.addEventListener("input", (event) => {
+  for (const type of ["input", "change", "blur"]) document.addEventListener(type, (event) => {
     const code = event.target.closest?.("tr")?.dataset.code;
-    if (code?.startsWith("TN-")) window.tnEdits.push(code);
+    if (code?.startsWith("TN-") && (type !== "blur" || event.target.tagName === "INPUT"))
+      window.tnEdits.push(type + ":" + code);
   }, true);
   if (withMango) {
     window.GM_getValue = (_key, fallback) => fallback;
@@ -136,6 +178,8 @@ async function setup(
     tnRows = [],
     historicalRows = null,
     historicalNativeDate = null,
+    historicalTransport = "",
+    historicalPayload = null,
   } = {},
 ) {
   const page = await browser.newPage();
@@ -159,6 +203,7 @@ async function setup(
   await page.addInitScript({
     content: [
       clockSource(),
+      "window.fxHistoryTransport = " + JSON.stringify(historicalTransport) + ";",
       `(${mockUserscript.toString()})(${JSON.stringify({
         sources: { "tini.algorym.cloud": html, "ilottery.loto.sv": js },
         delay,
@@ -175,7 +220,14 @@ async function setup(
     if (url.pathname.endsWith("/dependientes")) body = { reglas: [] };
     else if (url.pathname.endsWith("/revision")) body = { revisiones: [] };
     else if (url.pathname === "/api/loteria/resultadosLoteria2") {
-      const { fecha } = JSON.parse(route.request().postData());
+      const request = route.request();
+      const raw = request.postData() || "";
+      let fecha;
+      try { fecha = JSON.parse(raw).fecha; } catch {
+        fecha = raw.startsWith("fecha=") ? new URLSearchParams(raw).get("fecha")
+          : raw.match(/name="fecha"\r?\n\r?\n([^\r\n]+)/)?.[1];
+      }
+      if (!fecha) throw Error("fixture sin fecha");
       body = await page.evaluate(
         ({ date, processedDraws }) =>
           makeFixtureData(date, {
@@ -195,7 +247,13 @@ async function setup(
           }),
         { date: fecha, processedDraws },
       );
-      const selectedRows = fecha === "10/26/2026" && historicalRows ? historicalRows : tnRows;
+      let selectedRows = fecha === "10/26/2026" && historicalRows ? historicalRows : tnRows;
+      const order = request.headers()["x-fixture-sequence"];
+      if (order === "old") {
+        selectedRows = selectedRows.map((row) => ({ ...row, pick3: "777", primera: "77" }));
+        await new Promise((resolve) => setTimeout(resolve, 160));
+      }
+      if (fecha === "10/26/2026" && historicalPayload) historicalPayload(body);
       if (fecha === "10/26/2026" && historicalNativeDate) body.fecha = historicalNativeDate;
       body.filas.push(...selectedRows.map((row) => ({
         primera: "", segunda: "", tercera: "", pick3: "", pick4: "",
@@ -286,7 +344,7 @@ test("el icono queda al lado del código con estado visible en una columna estre
 test("instalación propia, consultas prioritarias y animación por sorteo", async (t) => {
   const page = await setup(t, { holdApostemos: true });
   assert.match(script, /^\/\/ @name +Diarias React \(Tennessee · Prueba\)$/m);
-  assert.match(script, /^\/\/ @version +0\.0\.9-test\.3$/m);
+  assert.match(script, /^\/\/ @version +0\.0\.9-test\.4$/m);
   assert.doesNotMatch(
     script,
     /GM_getValue|mango_react_token|loteriasrovers\.workers\.dev/,
@@ -857,7 +915,9 @@ test("histórico: no consulta sin Buscar o con una fecha de respuesta distinta",
   await page.getByRole("button", { name: "Buscar", exact: true }).click();
   await page.waitForTimeout(220);
   await tnHistoricalControl(page, "Morning").click();
-  await tnStatus(page, "TN-MORNING").filter({ hasText: "Pulsa Buscar" }).waitFor();
+  const warning = tnStatus(page, "TN-MORNING").filter({ hasText: "No pude comprobar la carga" });
+  await warning.waitFor();
+  assert.match(await warning.getAttribute("title"), /respuesta no confirmó la fecha/i);
   assert.deepEqual(await page.evaluate(() => tnRequests), []);
   assert.deepEqual(await page.evaluate(() => tnEdits), []);
 });
@@ -868,8 +928,9 @@ test("histórico: si cambia de fecha durante la consulta no muestra una coincide
   await tnHistoricalControl(page, "Morning").click();
   await page.waitForFunction(() => tnRequests.includes("/watch:oldmorning1"));
   await page.evaluate(() => fx.setDate("27 oct 2026"));
-  await tnStatus(page, "TN-MORNING").filter({ hasText: "Pulsa Buscar" }).waitFor();
-  assert.equal(await tnStatus(page, "TN-MORNING").filter({ hasText: "Coincide" }).count(), 0);
+  // Let the abandoned yesterday response arrive after returning to today.
+  await page.waitForTimeout(720);
+  assert.equal(await tnStatus(page, "TN-MORNING").filter({ hasText: /Coincide|Pulsa Buscar/ }).count(), 0);
   assert.deepEqual(await tnValues(page, "TN-MORNING"), ["12", "00", "34", "012", "0034"]);
   assert.deepEqual(await page.evaluate(() => tnEdits), []);
 });
@@ -899,4 +960,79 @@ test("histórico: permite comprobar una vista bloqueada contra edición, pero no
   assert.equal(await tnStatus(page, "TN-MORNING").filter({ hasText: "Coincide" }).count(), 0);
   assert.deepEqual(await page.evaluate(() => tnRequests), requests);
   assert.deepEqual(await page.evaluate(() => tnEdits), []);
+});
+
+for (const mode of ["click", "clickSubmit", "button", "request", "requestOverride", "url", "form", "params", "double", "lateDom"]) {
+  test("histórico realista: Buscar " + mode + " autoriza una comparación sin edición", async (t) => {
+    const ready = mode === "lateDom" ? [{ ...oldRows[0], primera: "77", pick3: "777" }, oldRows[1]] : oldRows;
+    const page = await setup(t, {
+      tnRows: ready, historicalRows: oldRows, historicalTransport: mode, tnResponses: tnLookupYesterday(),
+    });
+    await changeToYesterday(page);
+    if (mode === "lateDom")
+      await page.locator('tr[data-code="TN-MORNING"] input').nth(3).and(page.locator('input[value="012"]')).waitFor();
+    await tnAction(page, "Morning").click();
+    const result = tnStatus(page, "TN-MORNING").filter({ hasText: /^(Coincide|Pulsa Buscar|No pude comprobar la carga)$/ });
+    await result.waitFor();
+    const why = await result.getAttribute("title");
+    const requestShape = mode === "request" && await page.evaluate(() => {
+      const req = new Request(location.href, { method: "POST", body: JSON.stringify({ fecha: "10/26/2026" }) });
+      return { url: typeof req.url, body: !!req.body, clone: typeof req.clone,
+        used: req.bodyUsed, contentType: req.headers.get("Content-Type") };
+    });
+    assert.equal(await result.textContent(), "Coincide", (why || "") + " " + JSON.stringify(requestShape));
+    assert.deepEqual(await tnValues(page, "TN-MORNING"), ["12", "00", "34", "012", "0034"]);
+    const requests = await page.evaluate(() => tnRequests);
+    assert.equal(requests.filter((x) => x === "/watch:" + tnHistoricalIds.Morning).length, 1);
+    assert.ok(!requests.includes("/watch:" + tnIds.Morning));
+    assert.deepEqual(await page.evaluate(() => tnEdits), []);
+  });
+}
+
+for (const [mode, reason] of [["noHeader", /servidor consistente/i], ["wrongQuery", /consulta pidiera la fecha/i]]) {
+  test("histórico realista: gate rechazado sin consultar YouTube (" + mode + ")", async (t) => {
+    const page = await setup(t, {
+      tnRows: oldRows, historicalRows: oldRows, historicalTransport: mode, tnResponses: tnLookupYesterday(),
+    });
+    await changeToYesterday(page);
+    await tnHistoricalControl(page, "Morning").click();
+    const status = tnStatus(page, "TN-MORNING").filter({ hasText: "No pude comprobar la carga" });
+    await status.waitFor();
+    assert.match(await status.getAttribute("title"), reason);
+    assert.deepEqual(await page.evaluate(() => tnRequests), []);
+    assert.deepEqual(await page.evaluate(() => tnEdits), []);
+    assert.deepEqual(await tnValues(page, "TN-MORNING"), ["12", "00", "34", "012", "0034"]);
+  });
+}
+
+test("histórico realista: la tabla de caché sin fetch no prueba la fecha seleccionada", async (t) => {
+  const page = await setup(t, {
+    tnRows: oldRows, historicalRows: oldRows, historicalTransport: "cached", tnResponses: tnLookupYesterday(),
+  });
+  await page.evaluate((rows) => {
+    window.fxCachedHistory = { fecha: "10/26/2026", filas: rows };
+  }, oldRows);
+  await changeToYesterday(page);
+  await tnHistoricalControl(page, "Morning").click();
+  await tnStatus(page, "TN-MORNING").filter({ hasText: "Cargando Central" }).waitFor();
+  const status = tnStatus(page, "TN-MORNING").filter({ hasText: "No pude comprobar la carga" });
+  await status.waitFor({ timeout: 6500 });
+  assert.match(await status.getAttribute("title"), /No observé una consulta fetch compatible/);
+  assert.deepEqual(await page.evaluate(() => tnRequests), []);
+  assert.deepEqual(await page.evaluate(() => tnEdits), []);
+});
+
+test("histórico realista: una edición posterior no conserva una coincidencia en pantalla", async (t) => {
+  const page = await setup(t, { tnRows: oldRows, historicalRows: oldRows, tnResponses: tnLookupYesterday() });
+  await changeToYesterday(page);
+  await tnHistoricalControl(page, "Morning").click();
+  const match = tnStatus(page, "TN-MORNING").filter({ hasText: "Coincide" });
+  await match.waitFor();
+  assert.deepEqual(await page.evaluate(() => tnEdits), []);
+  await page.locator('tr[data-code="TN-MORNING"] input').nth(3).fill("333");
+  await match.waitFor({ state: "hidden" });
+  assert.deepEqual(await tnValues(page, "TN-MORNING"), ["33", "00", "34", "333", "0034"]);
+  // The only input event is the explicit human-equivalent edit above.
+  assert.deepEqual(await page.evaluate(() => tnEdits.filter((event) => event.startsWith("input:"))),
+    ["input:TN-MORNING"]);
 });

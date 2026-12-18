@@ -1,101 +1,215 @@
-import { createContext } from "../../Mango-react/src/context.js";
-import { FIELD_NAMES, equalFields, normalizeLabel, parseDate, todayInZone } from "../../Mango-react/src/helpers.js";
+import { FIELD_NAMES, equalFields, fields, normalizeLabel, parseDate, todayInZone,
+  trimCode } from "../../Mango-react/src/helpers.js";
+import { TENNESSEE_DRAWS } from "./tennessee-source.js";
 
+const INTENT_MS = 5_000;
+const MAX_REQUESTS = 8;
+const SETTLE_MS = 100;
+const knownCodes = new Set(TENNESSEE_DRAWS.flatMap((d) => d.codes));
+const loading = Object.freeze({ message: "Cargando Central…", title: "Esperando una carga verificable de la fecha seleccionada." });
+const idle = Object.freeze({ message: "Pulsa Buscar", title: "Todavía no hay una búsqueda de esta fecha." });
+const titles = {
+  transport: "No observé una consulta fetch compatible después de Buscar.",
+  method: "La consulta observada no era la carga POST de resultados.",
+  server: "La consulta no confirmó un servidor consistente.",
+  requestDate: "No pude comprobar que la consulta pidiera la fecha seleccionada.",
+  responseDate: "La respuesta no confirmó la fecha seleccionada.",
+  shape: "La respuesta no traía una tabla verificable.",
+  network: "La consulta observada no devolvió una respuesta utilizable.",
+  responseWait: "La consulta observada no terminó a tiempo.",
+  overflow: "Hubo demasiadas consultas para atribuir esta carga con seguridad.",
+};
+const failure = (reason) => ({ message: "No pude comprobar la carga", title: titles[reason] || titles.transport });
 export const isTennesseePastDate = (date) => typeof date === "string" &&
   parseDate(date) === date && date < todayInZone();
 
 export function createTennesseeHistory(central, doc, onChange) {
-  // Separate observer-backed proof for comparison only. Never call fill or
-  // expose this context to Central's existing today-only write adapter.
-  let armed = null, scope = null, request = null;
-  const proof = createContext({ today: () => scope?.date ?? null });
-  const proofView = (view) => Object.create(view, {
-    // Central can disallow writes on historical views. Reading already
-    // visible numbers remains allowed; this context has no mutation methods.
-    readOnly: { value: false },
-  });
+  // Token for one real Buscar activation. This separate historical witness
+  // never invokes Central's editing adapter or extends its write authority.
+  let scope = null, pairedClick = null;
+  let unique = 0;
 
-  function reset() {
-    armed = scope = request = null;
-    proof.invalidate("Histórico sin una respuesta verificable de Buscar.");
+  function view(base = central.view()) {
+    if (!base.active || (base.form && base.search)) return base;
+    // Some implementations use a button handler without a submit button.
+    // Only accept one unambiguous results form/date control, in historical mode.
+    const candidates = [];
+    for (const form of doc.querySelectorAll("#root form")) {
+      if (form.closest('[role="dialog"], [role="alertdialog"]')) continue;
+      const buttons = [...form.querySelectorAll("button")].filter((b) => normalizeLabel(b.textContent) === "BUSCAR");
+      const pickers = [...form.querySelectorAll('button[aria-haspopup="dialog"]')];
+      if (buttons.length !== 1 || pickers.length !== 1) continue;
+      const selectedDate = parseDate(pickers[0].textContent);
+      if (!isTennesseePastDate(selectedDate)) continue;
+      candidates.push({ form, search: buttons[0], selectedDate });
+    }
+    if (candidates.length !== 1) return base;
+    const c = candidates[0];
+    return Object.create(base, Object.fromEntries(Object.entries({
+      ...c,
+      busy: base.busy || c.search.disabled,
+      tableReady: base.rowCount > 0 && !!base.server,
+    }).map(([k, value]) => [k, { value }])));
   }
 
-  function matches(view, expected) {
-    return !!expected && view.active && view.form === expected.form &&
-      view.server === "PRINCIPAL" && view.server === expected.server &&
-      view.selectedDate === expected.date && isTennesseePastDate(view.selectedDate);
+  function matches(current, expected) {
+    return !!expected && current.active && current.form === expected.form &&
+      current.search === expected.search && current.server === "PRINCIPAL" &&
+      current.server === expected.server && current.selectedDate === expected.date &&
+      isTennesseePastDate(current.selectedDate);
   }
 
+  function generation(current = view()) {
+    if (!matches(current, scope)) {
+      scope = null;
+      pairedClick = null;
+    }
+    return scope;
+  }
+
+  function arm(current, paired) {
+    if (!current.active || !current.form || !current.search ||
+      current.server !== "PRINCIPAL" || !isTennesseePastDate(current.selectedDate))
+      return;
+    const currentScope = {
+      id: ++unique, form: current.form, search: current.search, server: current.server,
+      date: current.selectedDate, deadline: Date.now() + INTENT_MS, requests: [],
+    };
+    scope = currentScope;
+    if (paired) {
+      pairedClick = currentScope;
+      setTimeout(() => { if (pairedClick === currentScope) pairedClick = null; }, 0);
+    }
+    setTimeout(() => { if (scope === currentScope) onChange(); }, INTENT_MS + 30);
+    onChange();
+  }
+
+  doc.addEventListener("click", (event) => {
+    const button = event.isTrusted && event.target?.closest?.("button");
+    if (!button || normalizeLabel(button.textContent) !== "BUSCAR") return;
+    const current = view();
+    if (button === current.search && !button.disabled) arm(current, true);
+  }, true);
   doc.addEventListener("submit", (event) => {
-    const view = central.view();
-    if (event.target !== view.form) return;
-    reset();
-    if (view.active && view.server === "PRINCIPAL" && isTennesseePastDate(view.selectedDate))
-      armed = { form: view.form, date: view.selectedDate, server: view.server };
+    if (!event.isTrusted) return;
+    const current = view();
+    if (event.target !== current.form) return;
+    // A single button action can synchronously fetch and also submit.
+    if (matches(current, pairedClick) && pairedClick === scope) return;
+    if (!event.submitter || event.submitter === current.search) arm(current, false);
   }, true);
 
-  function sync() {
-    if (!armed && !scope) return;
-    const view = central.view();
-    if (!matches(view, scope ?? armed)) {
-      reset();
-      return;
-    }
-    if (scope) proof.sync(proofView(view));
-  }
-
-  function onNative(event) {
-    if (event.kind === "publishing" && event.type === "start") {
-      reset();
-      return;
-    }
-    if (event.kind !== "main") return;
-    if (event.type === "start") {
-      const target = armed;
-      reset();
-      if (!target) return;
-      const view = central.view();
-      if (!matches(view, target) || parseDate(event.date) !== target.date ||
-          event.method !== "POST" || !event.serverId) return;
-      scope = { ...target, serverId: event.serverId };
-      request = { native: event.id, proofId: proof.begin(scope) };
-      return;
-    }
-
-    if (!request || request.native !== event.id) return;
-    const id = request.proofId, view = central.view();
-    request = null;
-    if (event.type !== "success" || !matches(view, scope) ||
-        event.serverId !== scope.serverId || parseDate(event.date) !== scope.date ||
-        parseDate(event.data?.fecha) !== scope.date) {
-      reset();
+  function reserve({ method, serverId }) {
+    const active = generation();
+    if (!active || Date.now() > active.deadline || active.overflow) return null;
+    if (active.requests.length >= MAX_REQUESTS) {
+      active.overflow = true;
       onChange();
-      return;
-    }
-    proof.finish(id, event.data);
-    // Wait for the same natively rendered table to settle before using it.
-    setTimeout(onChange, 120);
-  }
-
-  function snapshot(view = central.view()) {
-    if (!matches(view, scope)) {
-      if (scope) reset();
       return null;
     }
-    return proof.snapshot(proofView(view));
+    const t = { active, serverId, at: Date.now(), state: "datePending" };
+    active.requests.push(t);
+    if (method !== "POST" || !/^[\w.-]{1,64}$/.test(serverId)) {
+      t.state = "ineligible";
+      t.issue = method !== "POST" ? "method" : "server";
+      onChange();
+      return null;
+    }
+    return t;
   }
+
+  const currentTicket = (t) => !!t && generation() === t.active && !t.active.overflow;
+
+  function requestDate(t, date) {
+    if (!currentTicket(t)) return false;
+    if (date !== t.active.date) {
+      t.state = "ineligible";
+      t.issue = "requestDate";
+      onChange();
+      return false;
+    }
+    t.state = "loading";
+    t.eligible = true;
+    setTimeout(() => { if (currentTicket(t) && t.state === "loading") onChange(); }, 15_030);
+    onChange();
+    return true;
+  }
+
+  function result(t, data, error = false) {
+    if (!currentTicket(t) || !t.eligible || t.state !== "loading") return;
+    const fail = (issue) => { t.state = "failed"; t.issue = issue; };
+    if (error) fail("network");
+    else if (parseDate(data?.fecha) !== t.active.date) fail("responseDate");
+    else if (!Array.isArray(data.filas)) fail("shape");
+    else {
+      const seen = new Set();
+      t.rows = new Map();
+      for (const row of data.filas) {
+        const code = trimCode(row?.abrev);
+        if (!knownCodes.has(code)) continue;
+        if (seen.has(code)) {
+          // Ambiguous native abbreviations cannot prove a row.
+          t.rows.delete(code);
+          continue;
+        }
+        seen.add(code);
+        if (![true, false, 0, 1].includes(row.procesado)) continue;
+        t.rows.set(code, Object.freeze({
+          ...fields(row),
+          nombre: String(row.nombre ?? ""),
+          procesado: row.procesado === true || row.procesado === 1,
+        }));
+      }
+      t.state = "ready";
+      t.readyAt = Date.now() + SETTLE_MS;
+      setTimeout(() => { if (currentTicket(t)) onChange(); }, SETTLE_MS + 15);
+    }
+    onChange();
+  }
+
+  function inspect(current = view()) {
+    const active = generation(current);
+    if (!active) return { diagnostic: idle };
+    if (active.overflow) return { diagnostic: failure("overflow") };
+    const ids = new Set(active.requests.filter((r) => r.eligible).map((r) => r.serverId));
+    if (ids.size > 1) return { diagnostic: failure("server") };
+    const latest = [...active.requests].reverse().find((r) => r.state !== "ineligible");
+    if (!latest) {
+      const last = active.requests.at(-1);
+      if (last || Date.now() > active.deadline) return { diagnostic: failure(last?.issue) };
+      return { diagnostic: loading };
+    }
+    if (latest.state === "failed") return { diagnostic: failure(latest.issue) };
+    if (latest.state !== "ready") {
+      return { diagnostic: Date.now() > latest.at + 15_000 ? failure("responseWait") : loading };
+    }
+    if (current.busy || current.dialog || !current.tableReady || Date.now() < latest.readyAt)
+      return { diagnostic: loading };
+    return { proof: latest };
+  }
+
+  const snapshot = (current = view()) => inspect(current).proof ?? null;
+  function diagnostic(current = view()) { return inspect(current).diagnostic ?? null; }
 
   function readRow(snap, row) {
     if (!snap || snapshot() !== snap) throw new Error("context_changed");
-    const stored = row && snap.persisted.get(row.code);
-    const verified = row && snap.verifiedRows.get(row.code);
-    if (!stored || !verified || snap.invalidRows.has(row.code) ||
-        stored.procesado !== row.processed ||
+    // Re-prove the exact connected row every time against the immutable
+    // native data. The first React repaint may happen after the settle timer.
+    const stored = row && snap.rows.get(row.code);
+    if (!stored || !row.el?.isConnected || stored.procesado !== row.processed ||
         (stored.nombre && normalizeLabel(stored.nombre) !== normalizeLabel(row.name)) ||
         !equalFields(stored, row.fields, FIELD_NAMES))
       throw new Error("row_changed");
     return stored;
   }
 
-  return { onNative, sync, snapshot, readRow };
+  function sync() { if (scope) generation(); }
+  function onLegacy(event) {
+    if (event.kind === "publishing" && event.type === "start") {
+      scope = pairedClick = null;
+      onChange();
+    }
+  }
+
+  return { view, generation, reserve, requestDate, result, snapshot, diagnostic, readRow, sync, onLegacy };
 }

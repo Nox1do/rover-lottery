@@ -4,6 +4,7 @@ import { createSalvButtons } from "./salv-buttons.js";
 import { createTennesseeButtons } from "./tennessee-buttons.js";
 import { createTennesseeLookup } from "./tennessee-source.js";
 import { createTennesseeHistory } from "./tennessee-history.js";
+import { installTennesseeHistoricalFetch } from "./tennessee-history-fetch.js";
 import style from "./style.css";
 
 const central = createCentralAdapter(document, window, centralChanged);
@@ -29,10 +30,13 @@ const observing =
     unsafeWindow,
     (fn, target) => exportFunction(fn, target),
     (event) => {
-      history.onNative(event);
+      history.onLegacy(event);
       central.onNative(event);
     },
   );
+
+if (observing)
+  installTennesseeHistoricalFetch(unsafeWindow, (fn, target) => exportFunction(fn, target), history);
 
 function centralChanged() {
   history.sync();

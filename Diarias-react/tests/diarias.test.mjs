@@ -6,7 +6,7 @@ import { build } from "esbuild";
 import { firefox } from "playwright";
 import { clockSource } from "../../Mango-react/tests/time.mjs";
 
-const script = await readFile("Diarias-React-Tennessee-0.0.9-test.4.user.js", "utf8");
+const script = await readFile("Diarias-React-Tennessee-0.0.9-test.5.user.js", "utf8");
 const mango = await readFile(
   "../Mango-react/Mango-Rover-React.user.js",
   "utf8",
@@ -21,7 +21,8 @@ const fixtureSource = (
   String.raw`const historical = date === "26 oct 2026", mode = historical ? window.fxHistoryTransport : "";
       const fecha = date === "27 oct 2026" ? "10/27/2026" : "10/26/2026";
       const endpoint = "/api/loteria/resultadosLoteria2";
-      const headers = mode === "noHeader" ? {} : { "X-Servidor": server === "PRINCIPAL" ? "1" : "2" };
+      const headers = mode === "noHeader" ? {} : { "X-Servidor": server === "PRINCIPAL" ? (historical ? window.fxWireId : "1") : "2" };
+      if (mode === "early") setBusy(false);
       const opts = { method: "POST", headers, body: JSON.stringify({ fecha }) };
       const loadOne = (mark) => {
         const options = mark ? { ...opts, headers: { ...headers, "X-Fixture-Sequence": mark } } : opts;
@@ -47,9 +48,9 @@ const fixtureSource = (
       const body = mode === "double"
         ? await Promise.all([loadOne("old"), loadOne("new")]).then((items) => items[1])
         : mode === "cached" ? window.fxCachedHistory : await loadOne();
-      if (mode === "lateDom") {
+      if (mode === "lateDom" || mode === "holdDom") {
         setBusy(false);
-        await new Promise((resolve) => setTimeout(resolve, 430));
+        await new Promise((resolve) => { if (mode === "holdDom") window.fxReleaseHistoricalPaint = resolve; else setTimeout(resolve, 430); });
       }`,
 ).replace(
   '<button type="submit" disabled={busy}>',
@@ -58,10 +59,14 @@ const fixtureSource = (
   "          load();\n        }}",
   '          if (!(date==="26 oct 2026" && window.fxHistoryTransport==="clickSubmit")) load();\n        }}',
 );
+const fixtureWithServerBinding = fixtureSource.replace(
+  '<button title="Servidor cuyos datos se están viendo">',
+  '<button title="Servidor cuyos datos se están viendo" data-servidor-id={server === "PRINCIPAL" ? window.fxPrincipalId : "2"}>',
+);
 const fixture = (
   await build({
     stdin: {
-      contents: fixtureSource,
+      contents: fixtureWithServerBinding,
       loader: "jsx",
       resolveDir: process.cwd(),
     },
@@ -180,6 +185,7 @@ async function setup(
     historicalNativeDate = null,
     historicalTransport = "",
     historicalPayload = null,
+    principalId = "1", historicalWireId = principalId ?? "1", historicalGate = null,
   } = {},
 ) {
   const page = await browser.newPage();
@@ -204,6 +210,7 @@ async function setup(
     content: [
       clockSource(),
       "window.fxHistoryTransport = " + JSON.stringify(historicalTransport) + ";",
+      "window.fxPrincipalId = " + JSON.stringify(principalId) + "; window.fxWireId = " + JSON.stringify(historicalWireId) + ";",
       `(${mockUserscript.toString()})(${JSON.stringify({
         sources: { "tini.algorym.cloud": html, "ilottery.loto.sv": js },
         delay,
@@ -253,6 +260,7 @@ async function setup(
         selectedRows = selectedRows.map((row) => ({ ...row, pick3: "777", primera: "77" }));
         await new Promise((resolve) => setTimeout(resolve, 160));
       }
+      if (fecha === "10/26/2026" && historicalGate) await historicalGate;
       if (fecha === "10/26/2026" && historicalPayload) historicalPayload(body);
       if (fecha === "10/26/2026" && historicalNativeDate) body.fecha = historicalNativeDate;
       body.filas.push(...selectedRows.map((row) => ({
@@ -344,7 +352,7 @@ test("el icono queda al lado del código con estado visible en una columna estre
 test("instalación propia, consultas prioritarias y animación por sorteo", async (t) => {
   const page = await setup(t, { holdApostemos: true });
   assert.match(script, /^\/\/ @name +Diarias React \(Tennessee · Prueba\)$/m);
-  assert.match(script, /^\/\/ @version +0\.0\.9-test\.4$/m);
+  assert.match(script, /^\/\/ @version +0\.0\.9-test\.5$/m);
   assert.doesNotMatch(
     script,
     /GM_getValue|mango_react_token|loteriasrovers\.workers\.dev/,
@@ -1036,3 +1044,99 @@ test("histórico realista: una edición posterior no conserva una coincidencia e
   assert.deepEqual(await page.evaluate(() => tnEdits.filter((event) => event.startsWith("input:"))),
     ["input:TN-MORNING"]);
 });
+
+test("test.5: un clic temprano espera Buscar y verifica una sola vez sin otra intervención", async (t) => {
+  const gate = Promise.withResolvers();
+  const page = await setup(t, { tnRows: oldRows, historicalRows: oldRows, tnResponses: tnLookupYesterday(),
+    historicalTransport: "early", historicalGate: gate.promise, principalId: "rd-A7" });
+  try {
+    await changeToYesterday(page, false);
+    await page.getByRole("button", { name: "Buscar", exact: true }).click();
+    await tnHistoricalControl(page, "Morning").press("Enter");
+    await tnStatus(page, "TN-MORNING").filter({ hasText: "Cargando Central" }).waitFor();
+    assert.deepEqual(await page.evaluate(() => tnRequests), []);
+  } finally { gate.resolve(); }
+  await tnStatus(page, "TN-MORNING").filter({ hasText: "Coincide" }).waitFor();
+  const requests = await page.evaluate(() => tnRequests);
+  assert.equal(requests.filter((key) => key === "/watch:" + tnHistoricalIds.Morning).length, 1);
+  assert.deepEqual(await page.evaluate(() => tnEdits), []);
+});
+
+test("test.5: al cambiar la fecha se descarta el clic que esperaba Buscar", async (t) => {
+  const gate = Promise.withResolvers();
+  const page = await setup(t, { tnRows: oldRows, historicalRows: oldRows, tnResponses: tnLookupYesterday(),
+    historicalTransport: "early", historicalGate: gate.promise });
+  try {
+    await changeToYesterday(page, false);
+    await page.getByRole("button", { name: "Buscar", exact: true }).click();
+    await tnHistoricalControl(page, "Morning").press("Enter");
+    await tnStatus(page, "TN-MORNING").filter({ hasText: "Cargando Central" }).waitFor();
+    await page.evaluate(() => fx.setDate("27 oct 2026"));
+    await tnControl(page, "Morning").waitFor();
+  } finally { gate.resolve(); }
+  await changeToYesterday(page);
+  assert.deepEqual(await page.evaluate(() => tnRequests), []);
+  assert.deepEqual(await page.evaluate(() => tnEdits), []);
+});
+
+for (const [name, principalId, historicalWireId] of [
+  ["etiqueta sola y cabecera 1", null, "1"], ["ID de otro servidor", "rd-A7", "2"],
+]) test("test.5: bloquea sin certificar PRINCIPAL: " + name, async (t) => {
+  const page = await setup(t, { tnRows: oldRows, historicalRows: oldRows, tnResponses: tnLookupYesterday(),
+    principalId, historicalWireId });
+  await changeToYesterday(page);
+  await tnHistoricalControl(page, "Morning").click();
+  const blocked = tnStatus(page, "TN-MORNING").filter({ hasText: "Servidor sin confirmar" });
+  await blocked.waitFor();
+  assert.match(await blocked.getAttribute("title"), /PRINCIPAL/);
+  assert.deepEqual(await page.evaluate(() => tnRequests), []);
+  assert.deepEqual(await page.evaluate(() => tnEdits), []);
+});
+
+test("test.5: invalida prueba si cambia el ID nativo durante la consulta, aunque vuelva al anterior", async (t) => {
+  const page = await setup(t, { tnRows: oldRows, historicalRows: oldRows, tnResponses: tnLookupYesterday(450),
+    principalId: "rd-7" });
+  await changeToYesterday(page);
+  await tnHistoricalControl(page, "Morning").click();
+  await page.waitForFunction(() => tnRequests.includes("/watch:oldmorning1"));
+  await page.evaluate(() => {
+    const control = document.querySelector('button[title="Servidor cuyos datos se están viendo"]');
+    control.dataset.servidorId = "changed";
+    control.dataset.servidorId = "rd-7";
+  });
+  await tnStatus(page, "TN-MORNING").filter({ hasText: "Servidor sin confirmar" }).waitFor();
+  await page.waitForTimeout(500);
+  assert.doesNotMatch(await tnStatus(page, "TN-MORNING").textContent(), /Coincide/);
+  assert.deepEqual(await page.evaluate(() => tnEdits), []);
+});
+
+for (const outcome of ["pintura", "edición", "caducidad"]) {
+  test("test.5 pintura tardía: tras el HTTP y antes del DOM, " + outcome, async (t) => {
+    const old = [{ ...oldRows[0], primera: "77", pick3: "777" }, oldRows[1]];
+    const page = await setup(t, { tnRows: old, historicalRows: oldRows, tnResponses: tnLookupYesterday(),
+      historicalTransport: "holdDom", principalId: "rd-A7" });
+    await changeToYesterday(page);
+    await page.waitForFunction(() => !!window.fxReleaseHistoricalPaint);
+    assert.equal((await tnValues(page, "TN-MORNING"))[3], "777");
+    await tnHistoricalControl(page, "Morning").press("Enter");
+    const status = tnStatus(page, "TN-MORNING");
+    await status.filter({ hasText: "Esperando la fila" }).waitFor();
+    assert.deepEqual(await page.evaluate(() => tnRequests), []);
+    if (outcome === "edición") {
+      await page.locator('tr[data-code="TN-MORNING"] input').nth(3).fill("666");
+      await status.filter({ hasText: "Revisa la fila" }).waitFor();
+    } else if (outcome === "caducidad") {
+      await status.filter({ hasText: "Revisa la fila" }).waitFor();
+    }
+    await page.evaluate(() => window.fxReleaseHistoricalPaint());
+    if (outcome === "pintura") {
+      await status.filter({ hasText: "Coincide" }).waitFor({ timeout: 950 });
+      assert.equal(await page.evaluate(() => tnRequests.filter(x => x === "/watch:oldmorning1").length), 1);
+      assert.deepEqual(await page.evaluate(() => tnEdits), []);
+    } else {
+      await page.waitForTimeout(200);
+      assert.deepEqual(await page.evaluate(() => tnRequests), []);
+      assert.doesNotMatch(await status.textContent(), /Coincide/);
+    }
+  });
+}

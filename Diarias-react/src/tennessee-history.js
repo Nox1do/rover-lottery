@@ -5,8 +5,9 @@ import { TENNESSEE_DRAWS } from "./tennessee-source.js";
 const INTENT_MS = 5_000;
 const MAX_REQUESTS = 8;
 const SETTLE_MS = 100;
+const PAINT_GRACE_MS = 1_500;
 const knownCodes = new Set(TENNESSEE_DRAWS.flatMap((d) => d.codes));
-const loading = Object.freeze({ message: "Cargando Central…", title: "Esperando una carga verificable de la fecha seleccionada." });
+const loading = Object.freeze({ waiting: true, message: "Cargando Central…", title: "Esperando una carga verificable de la fecha seleccionada." });
 const idle = Object.freeze({ message: "Pulsa Buscar", title: "Todavía no hay una búsqueda de esta fecha." });
 const titles = {
   transport: "No observé una consulta fetch compatible después de Buscar.",
@@ -19,6 +20,26 @@ const titles = {
   responseWait: "La consulta observada no terminó a tiempo.",
   overflow: "Hubo demasiadas consultas para atribuir esta carga con seguridad.",
 };
+const bindingAttrs = ["data-servidor-id", "data-server-id"];
+const validId = (value) => typeof value === "string" && /^[\w.-]{1,64}$/.test(value);
+const serverDiagnostic = (reason) => ({ message: "Servidor sin confirmar", title: {
+  missing: "El selector de PRINCIPAL no expone un ID inequívoco; no se verificó.",
+  mismatch: "El ID de la consulta no coincide con el del selector PRINCIPAL; no se verificó.",
+  changed: "Cambió la identidad de PRINCIPAL durante la carga; pulsa Buscar de nuevo.",
+}[reason] });
+
+// A displayed name and a syntactically valid request header are not a mapping.
+// Only use ID metadata on the SAME native control that explicitly names PRINCIPAL.
+function principalBinding(doc) {
+  const controls = doc.querySelectorAll('#root button[title="Servidor cuyos datos se están viendo"]');
+  if (controls.length !== 1) return null;
+  const control = controls[0], labels = control.querySelectorAll(".truncate");
+  if (control.closest('[role="dialog"], [role="alertdialog"]') || labels.length !== 1 ||
+      normalizeLabel(labels[0].textContent) !== "PRINCIPAL") return null;
+  const values = bindingAttrs.filter((a) => control.hasAttribute(a)).map((a) => control.getAttribute(a));
+  if (!values.length || !values.every((id) => validId(id) && id === values[0])) return null;
+  return { control, id: values[0] };
+}
 const failure = (reason) => ({ message: "No pude comprobar la carga", title: titles[reason] || titles.transport });
 export const isTennesseePastDate = (date) => typeof date === "string" &&
   parseDate(date) === date && date < todayInZone();
@@ -59,23 +80,54 @@ export function createTennesseeHistory(central, doc, onChange) {
       isTennesseePastDate(current.selectedDate);
   }
 
+  function reset() {
+    scope?.observer?.disconnect();
+    scope = pairedClick = null;
+  }
+
   function generation(current = view()) {
-    if (!matches(current, scope)) {
-      scope = null;
-      pairedClick = null;
-    }
+    if (!matches(current, scope)) reset();
     return scope;
+  }
+
+  function noteMutations(active, records) {
+    if (records.some((r) => r.oldValue !== r.target.getAttribute(r.attributeName)))
+      active.bindingIssue = "changed"; // Includes A → B → A in the same render turn.
+  }
+
+  function bindingIssue(active) {
+    if (!active.binding) return "missing";
+    if (active.observer) noteMutations(active, active.observer.takeRecords());
+    const current = principalBinding(doc);
+    if (current?.control !== active.binding.control || current.id !== active.binding.id)
+      active.bindingIssue = "changed";
+    return active.bindingIssue;
   }
 
   function arm(current, paired) {
     if (!current.active || !current.form || !current.search ||
       current.server !== "PRINCIPAL" || !isTennesseePastDate(current.selectedDate))
       return;
+    reset();
     const currentScope = {
       id: ++unique, form: current.form, search: current.search, server: current.server,
-      date: current.selectedDate, deadline: Date.now() + INTENT_MS, requests: [],
+      before: new Map(), edited: new WeakSet(), binding: principalBinding(doc), date: current.selectedDate, deadline: Date.now() + INTENT_MS, requests: [],
     };
+    for (const code of knownCodes) {
+      const row = central.find(code);
+      if (row) currentScope.before.set(code, { el: row.el, name: row.name, processed: row.processed, fields: { ...row.fields } });
+    }
     scope = currentScope;
+    if (currentScope.binding) {
+      const observer = new MutationObserver((records) => {
+        if (scope !== currentScope) return;
+        noteMutations(currentScope, records);
+        onChange();
+      });
+      observer.observe(currentScope.binding.control, { attributes: true, attributeOldValue: true,
+        attributeFilter: bindingAttrs });
+      currentScope.observer = observer;
+    }
     if (paired) {
       pairedClick = currentScope;
       setTimeout(() => { if (pairedClick === currentScope) pairedClick = null; }, 0);
@@ -99,9 +151,19 @@ export function createTennesseeHistory(central, doc, onChange) {
     if (!event.submitter || event.submitter === current.search) arm(current, false);
   }, true);
 
+  for (const type of ["input", "change"]) doc.addEventListener(type, (event) => {
+    if (!scope || !event.target?.matches?.("input")) return;
+    const tr = event.target.closest("tr");
+    if (tr && [...scope.before.values()].some((row) => row.el === tr)) {
+      scope.edited.add(tr);
+      onChange();
+    }
+  }, true);
+
   function reserve({ method, serverId }) {
     const active = generation();
     if (!active || Date.now() > active.deadline || active.overflow) return null;
+    if (bindingIssue(active)) return null;
     if (active.requests.length >= MAX_REQUESTS) {
       active.overflow = true;
       onChange();
@@ -109,9 +171,14 @@ export function createTennesseeHistory(central, doc, onChange) {
     }
     const t = { active, serverId, at: Date.now(), state: "datePending" };
     active.requests.push(t);
-    if (method !== "POST" || !/^[\w.-]{1,64}$/.test(serverId)) {
+    if (method !== "POST" || !validId(serverId)) {
       t.state = "ineligible";
       t.issue = method !== "POST" ? "method" : "server";
+      onChange();
+      return null;
+    }
+    if (serverId !== active.binding.id) {
+      active.bindingIssue = "mismatch";
       onChange();
       return null;
     }
@@ -160,6 +227,7 @@ export function createTennesseeHistory(central, doc, onChange) {
           procesado: row.procesado === true || row.procesado === 1,
         }));
       }
+      t.painted = new Set();
       t.state = "ready";
       t.readyAt = Date.now() + SETTLE_MS;
       setTimeout(() => { if (currentTicket(t)) onChange(); }, SETTLE_MS + 15);
@@ -170,6 +238,8 @@ export function createTennesseeHistory(central, doc, onChange) {
   function inspect(current = view()) {
     const active = generation(current);
     if (!active) return { diagnostic: idle };
+    const unbound = bindingIssue(active);
+    if (unbound) return { diagnostic: serverDiagnostic(unbound) };
     if (active.overflow) return { diagnostic: failure("overflow") };
     const ids = new Set(active.requests.filter((r) => r.eligible).map((r) => r.serverId));
     if (ids.size > 1) return { diagnostic: failure("server") };
@@ -191,25 +261,42 @@ export function createTennesseeHistory(central, doc, onChange) {
   const snapshot = (current = view()) => inspect(current).proof ?? null;
   function diagnostic(current = view()) { return inspect(current).diagnostic ?? null; }
 
+  function provenRow(snap, row) {
+    const stored = row && snap?.rows.get(row.code);
+    return stored && row.el?.isConnected && stored.procesado === row.processed &&
+      (!stored.nombre || normalizeLabel(stored.nombre) === normalizeLabel(row.name)) &&
+      equalFields(stored, row.fields, FIELD_NAMES) ? stored : null;
+  }
+
+  function notePaint(snap, row) {
+    if (provenRow(snap, row)) snap.painted.add(row.code);
+  }
+
+  function paintWait(snap, row) {
+    if (!row || !snap || !snap.rows.has(row.code) || snap.painted.has(row.code) ||
+        snap.active.edited.has(row.el) || snapshot() !== snap) return 0;
+    const previous = snap.active.before.get(row.code);
+    if (!previous || previous.el !== row.el || previous.name !== row.name ||
+        previous.processed !== row.processed || !equalFields(previous.fields, row.fields, FIELD_NAMES)) return 0;
+    // A brief repaint delay is plausible ONLY while this is exactly the old,
+    // untouched row from before Buscar, not just any mismatching input.
+    return Math.max(0, snap.readyAt + PAINT_GRACE_MS - Date.now());
+  }
+
   function readRow(snap, row) {
     if (!snap || snapshot() !== snap) throw new Error("context_changed");
-    // Re-prove the exact connected row every time against the immutable
-    // native data. The first React repaint may happen after the settle timer.
-    const stored = row && snap.rows.get(row.code);
-    if (!stored || !row.el?.isConnected || stored.procesado !== row.processed ||
-        (stored.nombre && normalizeLabel(stored.nombre) !== normalizeLabel(row.name)) ||
-        !equalFields(stored, row.fields, FIELD_NAMES))
-      throw new Error("row_changed");
+    const stored = provenRow(snap, row);
+    if (!stored) throw new Error("row_changed");
     return stored;
   }
 
   function sync() { if (scope) generation(); }
   function onLegacy(event) {
     if (event.kind === "publishing" && event.type === "start") {
-      scope = pairedClick = null;
+      reset();
       onChange();
     }
   }
 
-  return { view, generation, reserve, requestDate, result, snapshot, diagnostic, readRow, sync, onLegacy };
+  return { view, generation, reserve, requestDate, result, snapshot, diagnostic, notePaint, paintWait, readRow, sync, onLegacy };
 }

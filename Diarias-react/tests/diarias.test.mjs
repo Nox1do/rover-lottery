@@ -6,7 +6,7 @@ import { build } from "esbuild";
 import { firefox } from "playwright";
 import { clockSource } from "../../Mango-react/tests/time.mjs";
 
-const script = await readFile("Diarias-React-Tennessee-0.0.9-test.6.user.js", "utf8");
+const script = await readFile("Diarias-React-Tennessee-0.0.9-test.7.user.js", "utf8");
 const mango = await readFile(
   "../Mango-react/Mango-Rover-React.user.js",
   "utf8",
@@ -163,7 +163,7 @@ function mockUserscript({ sources, delay, withMango, holdApostemos, tnResponses 
       setTimeout(() => onload({
         status: response?.status ?? (body == null ? 503 : 200),
         responseText: body ?? "",
-        finalUrl: url,
+        finalUrl: response?.finalUrl ?? (response?.mobile ? url.replace("//www.youtube.com/", "//m.youtube.com/") : url),
       }), response?.delay ?? 75);
       return;
     }
@@ -360,7 +360,7 @@ test("el icono queda al lado del código con estado visible en una columna estre
 test("instalación propia, consultas prioritarias y animación por sorteo", async (t) => {
   const page = await setup(t, { holdApostemos: true });
   assert.match(script, /^\/\/ @name +Diarias React \(Tennessee · Prueba\)$/m);
-  assert.match(script, /^\/\/ @version +0\.0\.9-test\.6$/m);
+  assert.match(script, /^\/\/ @version +0\.0\.9-test\.7$/m);
   assert.doesNotMatch(
     script,
     /GM_getValue|mango_react_token|loteriasrovers\.workers\.dev/,
@@ -732,10 +732,10 @@ test("Tennessee: tres turnos copian al formulario correcto, con ceros y sin Wild
 });
 
 test("Tennessee: cae a RSS oficial por falta de video utilizable y cruza fecha y turno del título", async (t) => {
-  const xml = '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">' +
-    '<entry><yt:videoId>morning0123</yt:videoId><title>' + tnTitle("Morning", "10/26/2026") + '</title><media:group><media:description>' + tnDescription + '</media:description></media:group></entry>' +
-    '<entry><yt:videoId>midday01234</yt:videoId><title>' + tnTitle("Midday") + '</title><summary>' + tnDescription + '</summary></entry>' +
-    '<entry><yt:videoId>evening0123</yt:videoId><title>' + tnTitle("Evening") + '</title><media:group><media:description>Cash3_WildBall (0) (8) (7) (9) Cash4_WildBall (0) (4) (5) (6) (8)</media:description></media:group></entry></feed>';
+  const xml = '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/"><yt:channelId>UCjZL1HBaSxyhUs4ASqfuRrQ</yt:channelId>' +
+    '<entry><yt:channelId>UCjZL1HBaSxyhUs4ASqfuRrQ</yt:channelId><yt:videoId>morning0123</yt:videoId><title>' + tnTitle("Morning", "10/26/2026") + '</title><media:group><media:description>' + tnDescription + '</media:description></media:group></entry>' +
+    '<entry><yt:channelId>UCjZL1HBaSxyhUs4ASqfuRrQ</yt:channelId><yt:videoId>midday01234</yt:videoId><title>' + tnTitle("Midday") + '</title><summary>' + tnDescription + '</summary></entry>' +
+    '<entry><yt:channelId>UCjZL1HBaSxyhUs4ASqfuRrQ</yt:channelId><yt:videoId>evening0123</yt:videoId><title>' + tnTitle("Evening") + '</title><media:group><media:description>Cash3_WildBall (0) (8) (7) (9) Cash4_WildBall (0) (4) (5) (6) (8)</media:description></media:group></entry></feed>';
   const page = await setup(t, { tnRows, tnResponses: {
     [tnList]: tnCatalog(),
     ["/watch:" + tnIds.Evening]: { status: 503 },
@@ -824,8 +824,8 @@ function playlistWatch(turn, id, description = tnDescription, owner = tnOfficial
   } });
 }
 function morningRss() {
-  return '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">' +
-    '<entry><yt:videoId>morning0123</yt:videoId><title>' + tnTitle("Morning") +
+  return '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/"><yt:channelId>UCjZL1HBaSxyhUs4ASqfuRrQ</yt:channelId>' +
+    '<entry><yt:channelId>UCjZL1HBaSxyhUs4ASqfuRrQ</yt:channelId><yt:videoId>morning0123</yt:videoId><title>' + tnTitle("Morning") +
     '</title><media:group><media:description>' + tnDescription + '</media:description></media:group></entry></feed>';
 }
 
@@ -1221,3 +1221,60 @@ for (const outcome of ["pintura", "edición", "caducidad"]) {
     }
   });
 }
+
+// Representative Android Firefox YouTube web payloads. Only the fields used by
+// the reader are retained; no foreign service is used by a Tennessee lookup.
+function ytMobile(name, data) {
+  const dict = {"{":"\\x7b","}":"\\x7d",'"':"\\x22","[":"\\x5b","]":"\\x5d","'":"\\x27","=":"\\x3d","\\":"\\\\","/":"\\/"};
+  const packed = JSON.stringify(data).replace(/[{}"[\]'=\\/]/g, c => dict[c]);
+  return '<script>var '+name+" = '"+packed+"';</script>";
+}
+function mobileList() {
+  return ytMobile("ytInitialData", { metadata:{channelMetadataRenderer:{externalId:tnOfficialChannel}}, contents:{singleColumnBrowseResultsRenderer:{tabs:[{tabRenderer:{selected:true,content:{richGridRenderer:{contents:[
+    ...["Morning","Midday"].map(turn=>({richItemRenderer:{content:{compactVideoRenderer:{videoId:tnIds[turn],title:{runs:[{text:tnTitle(turn)}]}}}}})),
+  ]}}}}]}} });
+}
+function mobilePlaylist(owner=tnOfficialChannel) {
+  return ytMobile("ytInitialData", {header:{pageHeaderRenderer:{pageTitle:"Cash 3 & Cash 4 Drawings",content:{pageHeaderViewModel:{metadata:{contentMetadataViewModel:{metadataRows:[{metadataParts:[{avatarStack:{avatarStackViewModel:{rendererContext:{commandContext:{onTap:{innertubeCommand:{browseEndpoint:{browseId:owner}}}}}}}}]}]}}}}}},contents:{singleColumnBrowseResultsRenderer:{tabs:[{tabRenderer:{selected:true,content:{sectionListRenderer:{contents:[{itemSectionRenderer:{contents:[{lockupViewModel:{contentId:tnPlaylistMorning,contentType:"LOCKUP_CONTENT_TYPE_VIDEO",metadata:{lockupMetadataViewModel:{title:{content:tnTitle("Morning")}}}}}]}}]}}}}]}}});
+}
+function mobileFeed(feedId=tnOfficialChannel.slice(2),entryId=tnOfficialChannel) {
+  return morningRss().replace('<yt:channelId>'+tnOfficialChannel+'</yt:channelId>', '<yt:channelId>'+feedId+'</yt:channelId>').replace('<entry><yt:channelId>'+tnOfficialChannel+'</yt:channelId>', '<entry><id>yt:video:'+tnIds.Morning+'</id>'+(entryId?'<yt:channelId>'+entryId+'</yt:channelId>':''));
+}
+test("test.7: Copiar lee el canal Android con cadena hexadecimal y watch redirigido, mantiene ceros", async t=>{
+  const page=await setup(t,{tnRows,tnResponses:{[tnList]:{body:mobileList(),mobile:true},["/watch:"+tnIds.Midday]:{body:'<script>var ytInitialPlayerResponse = null;</script>'+tnWatch("Midday","cash3_wildball (0)(5)(2)(7)\ncash4_wildball (5)(7)(5)(1)(5)"),mobile:true}}});
+  await tnControl(page,"Midday").click();
+  await tnStatus(page,"TN-MD").filter({hasText:"Copiado"}).waitFor({timeout:1800});
+  assert.deepEqual(await tnValues(page,"TN-MD"),["52","57","51","052","5751"]);
+  assert.deepEqual(await page.evaluate(()=>window.tnRequests),[tnList,tnPlaylist,"/watch:"+tnIds.Midday]);
+  assert.match(script,/^\/\/ @connect +m\.youtube\.com$/m);
+});
+test("test.7: Copiar puede llegar primero solo por la playlist móvil del canal oficial",async t=>{
+  const page=await setup(t,{tnRows,tnResponses:{[tnPlaylist]:{body:mobilePlaylist(),mobile:true},["/watch:"+tnPlaylistMorning]:{body:playlistWatch("Morning",tnPlaylistMorning,"cash3_wildball (8)(0)(0)(6)\ncash4_wildball (4)(3)(1)(0)(7)"),mobile:true}}});
+  await tnControl(page,"Morning").click();
+  await tnStatus(page,"TN-AM").filter({hasText:"Copiado"}).waitFor({timeout:1800});
+  assert.deepEqual(await tnValues(page,"TN-AM"),["00","43","10","800","4310"]);
+  assert.match(await tnStatus(page,"TN-AM").getAttribute("title"),/playlist/);
+  assert.deepEqual(await page.evaluate(()=>window.tnRequests),[tnList,tnPlaylist,"/watch:"+tnPlaylistMorning]);
+});
+test("test.7: el RSS público con cabecera sin UC y entrada de canal completo funciona solo",async t=>{
+  const page=await setup(t,{tnRows,tnResponses:{[tnRss]:mobileFeed()}});
+  await tnControl(page,"Morning").click();
+  await tnStatus(page,"TN-AM").filter({hasText:"Copiado"}).waitFor({timeout:1800});
+  assert.match(await tnStatus(page,"TN-AM").getAttribute("title"),/RSS/);
+  assert.deepEqual(await tnValues(page,"TN-AM"),["12","00","34","012","0034"]);
+});
+test("test.7: RSS rechaza cabecera ajena, entrada sin autor o ID de video contradictorio",async t=>{
+  for(const xml of [mobileFeed('other'),mobileFeed(tnOfficialChannel,'UC0000000000000000000000'),mobileFeed(tnOfficialChannel,''),mobileFeed(tnOfficialChannel).replace('yt:video:'+tnIds.Morning,'yt:video:'+tnIds.Evening)]) {
+    const page=await setup(t,{tnRows,tnResponses:{[tnRss]:xml}});
+    await tnControl(page,"Morning").click();
+    await tnStatus(page,"TN-AM").filter({hasText:/Sin resultado|leer YouTube/}).waitFor({timeout:1800});
+    assert.deepEqual(await tnValues(page,"TN-AM"),["","","","",""]);
+  }
+});
+test("test.7: si no responde YouTube lo indica, sin rellenar ni consultar otras fuentes",async t=>{
+  const page=await setup(t,{tnRows});
+  await tnControl(page,"Morning").click();
+  await tnStatus(page,"TN-AM").filter({hasText:"YouTube no respondió"}).waitFor({timeout:1800});
+  assert.deepEqual(await tnValues(page,"TN-AM"),["","","","",""]);
+  assert.deepEqual(await page.evaluate(()=>window.sourceRequests),[]);
+});

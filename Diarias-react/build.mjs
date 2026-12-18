@@ -1,8 +1,8 @@
 import { build } from "esbuild";
 import { readFile, writeFile } from "node:fs/promises";
 
-const version = "0.0.9-test.6";
-const output = "Diarias-React-Tennessee-0.0.9-test.6.user.js";
+const version = "0.0.9-test.7";
+const output = "Diarias-React-Tennessee-0.0.9-test.7.user.js";
 const header = `// ==UserScript==
 // @name         Diarias React (Tennessee · Prueba)
 // @namespace    https://github.com/Nox1do/rover-lottery/Diarias-react/tennessee-preview
@@ -12,6 +12,7 @@ const header = `// ==UserScript==
 // @connect      tini.algorym.cloud
 // @connect      ilottery.loto.sv
 // @connect      www.youtube.com
+// @connect      m.youtube.com
 // @grant        GM_xmlhttpRequest
 // @grant        unsafeWindow
 // @sandbox      JavaScript

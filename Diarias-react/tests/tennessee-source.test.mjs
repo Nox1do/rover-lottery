@@ -95,3 +95,44 @@ test("una descripción con números ambiguos no se cachea ni devuelve un Pick pa
   assert.equal(await lookup(current, "Night"), null);
   assert.equal(calls.length, 8);
 });
+
+test("test.7: rutas finales y titularidad del video deben coincidir para aceptar el resultado", async () => {
+  const listBody = response("ytInitialData", {contents:[{compactVideoRenderer:{videoId:morning,title:{simpleText:titleAM}}}]});
+  const details = {videoId:morning, channelId:channel, title:titleAM, shortDescription:content[morning]};
+  for (const change of [
+    {path:"list", url:"https://m.youtube.com/channel/other/videos"},
+    {path:"watch", url:"https://m.youtube.com/watch?v="+wrong},
+    {path:"watch", url:"https://m.youtube.com/watch?v="+morning+"&v="+wrong},
+    {path:"watch", url:"http://m.youtube.com/watch?v="+morning},
+    {path:"watch", url:"https://youtube.example/watch?v="+morning},
+    {details:{videoId:wrong}}, {details:{channelId:undefined}}, {details:{channelId:"UC0000000000000000000000"}},
+    {details:{title:drawTitle("Evening","10/27/2026")}},
+  ]) {
+    const reader=createTennesseeLookup({parseDOM:()=>({documentElement:null,querySelector:()=>null}),request:({url,onload})=>{
+      const u=new URL(url), route=u.pathname===catalog?"list":u.pathname==="/watch"?"watch":"other";
+      const body=route==="list"?listBody:route==="watch"?response("ytInitialPlayerResponse",{videoDetails:{...details,...change.details}}):"";
+      onload({status:body?200:404,finalUrl:route===change.path?change.url:url,responseText:body});
+    }});
+    assert.equal((await reader(current,"Morning"))?.pick3,undefined,JSON.stringify(change));
+  }
+});
+test("test.7: un índice válido sin el turno se distingue de catálogos ilegibles", async () => {
+  for (const [body,expected] of [[response("ytInitialData",{contents:[]}),null], ['<p>unavailable layout</p>', "unreadable"]]) {
+    const lookup=createTennesseeLookup({parseDOM:()=>({documentElement:null,querySelector:()=>null}),request:({url,onload})=>{
+      onload({status:200,finalUrl:url,responseText:body});
+    }});
+    const result=await lookup(current,"Morning");
+    if(expected) assert.equal(result?.issue,expected);
+    else assert.equal(result,null);
+  }
+});
+
+test("test.7: un video listado que no se puede leer no se anuncia como sorteo ausente", async () => {
+  const lookup=createTennesseeLookup({parseDOM:()=>({documentElement:null,querySelector:()=>null}),request:({url,onload})=>{
+    const route=new URL(url).pathname;
+    const body=route===catalog ? response("ytInitialData", {contents:[{compactVideoRenderer:{videoId:morning,title:{simpleText:titleAM}}}]}) :
+      route==="/watch" ? "<html>Video</html>" : "";
+    onload({status:body?200:404,finalUrl:url,responseText:body});
+  }});
+  assert.equal((await lookup(current,"Morning"))?.issue,"unreadable");
+});

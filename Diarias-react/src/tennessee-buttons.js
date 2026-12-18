@@ -2,6 +2,13 @@ import { FIELD_NAMES, equalFields, normalizeLabel } from "../../Mango-react/src/
 import { TENNESSEE_DRAWS } from "./tennessee-source.js";
 import { isTennesseePastDate } from "./tennessee-history.js";
 
+function youtubeIssue(result) {
+  if (result?.issue === "unavailable") return "YouTube no respondió";
+  if (result?.issue === "unreadable") return "No pude leer YouTube";
+  return "";
+}
+
+
 export function createTennesseeButtons(central, doc, lookup, history) {
   const controls = new Map(), pending = new Set(), feedback = new Map();
   const historicalPending = new Map(), historicalDiagnostics = new Map();
@@ -137,6 +144,7 @@ export function createTennesseeButtons(central, doc, lookup, history) {
       const current = check();
       if (result?.conflict)
         return report("Resultados distintos", "Los videos oficiales no coinciden; no se cambió la fila");
+      if (youtubeIssue(result)) return report(youtubeIssue(result));
       if (!result || !complete(result))
         return report("Sin resultado verificable", "No pude verificar los dos Picks en YouTube.");
       const source = result.via === "video" ? result.source : result.source + " (" + result.via + ")";
@@ -181,6 +189,7 @@ export function createTennesseeButtons(central, doc, lookup, history) {
       const current = check();
       if (result?.conflict)
         return show(draw, code, "Resultados distintos", "Los videos oficiales no coinciden; revisa antes de procesar");
+      if (youtubeIssue(result)) return show(draw, code, youtubeIssue(result));
       if (!result) return show(draw, code, "Sin resultado");
       const { pick3, pick4, source, via } = result;
       if (!/^\d{3}$/.test(pick3) || !/^\d{4}$/.test(pick4))

@@ -1,0 +1,275 @@
+import { parseDate } from "../../Mango-react/src/helpers.js";
+
+const ORIGIN = "https://www.youtube.com";
+const CHANNEL = "UCjZL1HBaSxyhUs4ASqfuRrQ";
+const PLAYLIST = "PLB3Zvld5S8iHIjRB3ZJSVmV-oDnGxghAx";
+const PLAYLIST_TITLE = "Cash 3 & Cash 4 Drawings";
+const PLAYLIST_TIMEOUT = 6_000;
+const ATOM = "http://www.w3.org/2005/Atom";
+const MRSS = "http://search.yahoo.com/mrss/";
+const YT_NS = "http://www.youtube.com/xml/schemas/2015";
+const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+const SOURCE = "Tennessee Lottery · YouTube";
+const POSITIVE_TTL = 75_000;
+const MAX_RESULTS = 12;
+const MAX_BODY = 8 * 1024 * 1024;
+
+export const TENNESSEE_DRAWS = Object.freeze([
+  { turn: "Morning", codes: ["TN-AM", "TN-MORNING"] },
+  { turn: "Midday", codes: ["TN-MD"] },
+  { turn: "Evening", codes: ["TN-EVEN"] },
+]);
+
+function drawingTitle(title) {
+  const m = /^\s*Tennessee Lottery (Morning|Midday|Evening)_C3_C4(?:_WB)?\s+(\d{2}\/\d{2}\/\d{4})\s*$/i.exec(title ?? "");
+  return m && { turn: m[1].toLowerCase(), date: parseDate(m[2]) };
+}
+
+function sameDraw(title, date, turn) {
+  const parsed = drawingTitle(title);
+  return parsed?.date === date && parsed.turn === turn.toLowerCase();
+}
+
+function assignedObject(html, variable) {
+  const m = new RegExp(
+    "(?:\\b(?:var|let|const)\\s+" + variable +
+    "|\\bwindow\\s*\\[\\s*['\"]" + variable + "['\"]\\s*\\]" +
+    "|\\bwindow\\." + variable + ")\\s*=\\s*\\{",
+  ).exec(html);
+  if (!m) return null;
+  const start = m.index + m[0].length - 1;
+  let depth = 0, inside = false, escape = false;
+  for (let i = start; i < html.length; i++) {
+    const c = html[i];
+    if (inside) {
+      if (escape) escape = false;
+      else if (c === "\\") escape = true;
+      else if (c === '"') inside = false;
+    } else if (c === '"') inside = true;
+    else if (c === "{") depth++;
+    else if (c === "}" && --depth === 0) {
+      try { return JSON.parse(html.slice(start, i + 1)); }
+      catch { return null; }
+    }
+  }
+  return null;
+}
+
+function youtubeText(value) {
+  if (typeof value === "string") return value;
+  return value?.simpleText ?? value?.content ??
+    (Array.isArray(value?.runs) ? value.runs.map((r) => r?.text ?? "").join("") : "");
+}
+
+function readVideos(data, playlist = false) {
+  const pending = data ? [data] : [];
+  const videos = [];
+  const renderers = playlist
+    ? ["playlistVideoRenderer"]
+    : ["videoRenderer", "gridVideoRenderer", "compactVideoRenderer"];
+  const insert = (id, title) => {
+    const text = youtubeText(title);
+    if (VIDEO_ID.test(id ?? "") && drawingTitle(text))
+      videos.push({ id, title: text });
+  };
+  while (pending.length) {
+    const node = pending.pop();
+    if (!node || typeof node !== "object") continue;
+    for (const key of renderers) {
+      const v = node[key];
+      if (v) insert(v.videoId, v.title);
+    }
+    const v = node.lockupViewModel;
+    if (v && (!playlist || v.contentType === "LOCKUP_CONTENT_TYPE_VIDEO"))
+      insert(
+        v.contentId ?? v.rendererContext?.commandContext?.onTap?.innertubeCommand?.watchEndpoint?.videoId,
+        v.metadata?.lockupMetadataViewModel?.title,
+      );
+    for (const child of Object.values(node))
+      if (child && typeof child === "object") pending.push(child);
+  }
+  return videos;
+}
+
+function readCatalogue(html) {
+  return readVideos(assignedObject(html, "ytInitialData"));
+}
+
+function readPlaylist(html) {
+  const data = assignedObject(html, "ytInitialData");
+  if (data?.metadata?.playlistMetadataRenderer?.title !== PLAYLIST_TITLE) return [];
+  const ownerIds = new Set();
+  const items = data.sidebar?.playlistSidebarRenderer?.items;
+  if (Array.isArray(items)) {
+    for (const item of items) {
+      const owner = item?.playlistSidebarSecondaryInfoRenderer?.videoOwner?.videoOwnerRenderer;
+      const id = owner?.navigationEndpoint?.browseEndpoint?.browseId;
+      if (id) ownerIds.add(id);
+    }
+  }
+  const headerOwner = data.header?.playlistHeaderRenderer?.ownerEndpoint?.browseEndpoint?.browseId;
+  if (headerOwner) ownerIds.add(headerOwner);
+  if (ownerIds.size !== 1 || !ownerIds.has(CHANNEL)) return [];
+  // Do not traverse sidebar recommendations. Only the selected playlist tab.
+  const contents = data.contents?.twoColumnBrowseResultsRenderer ??
+    data.contents?.singleColumnBrowseResultsRenderer;
+  const tabs = contents?.tabs;
+  if (!Array.isArray(tabs)) return [];
+  const current = tabs.filter((entry) => entry?.tabRenderer?.selected === true);
+  const scope = current.length === 1 ? current : tabs.length === 1 ? tabs : [];
+  return readVideos(scope.map((entry) => entry?.tabRenderer?.content), true);
+}
+
+function readResults(description) {
+  if (typeof description !== "string") return null;
+  // Both labelled sequences must be complete, unique, and decimal. The
+  // trailing digit of each is Wild Ball; keep the remaining digits as text.
+  if (
+    (description.match(/\bCash3_WildBall\b/gi)?.length ?? 0) !== 1 ||
+    (description.match(/\bCash4_WildBall\b/gi)?.length ?? 0) !== 1
+  ) return null;
+  const p3 = /\bCash3_WildBall\s*\((\d)\)\s*\((\d)\)\s*\((\d)\)\s*\(\d\)(?!\s*\()/i.exec(description);
+  const p4 = /\bCash4_WildBall\s*\((\d)\)\s*\((\d)\)\s*\((\d)\)\s*\((\d)\)\s*\(\d\)(?!\s*\()/i.exec(description);
+  return p3 && p4
+    ? { pick3: p3.slice(1).join(""), pick4: p4.slice(1).join("") }
+    : null;
+}
+
+function readWatch(html, videoId, date, turn, parseDOM, fromPlaylist = false) {
+  const details = assignedObject(html, "ytInitialPlayerResponse")?.videoDetails;
+  if (
+    (fromPlaylist && details?.channelId !== CHANNEL) ||
+    (details?.videoId && details.videoId !== videoId) ||
+    (details?.channelId && details.channelId !== CHANNEL) ||
+    (details?.title && !sameDraw(details.title, date, turn))
+  ) return null;
+  const description = details?.shortDescription?.trim() ||
+    parseDOM(html, "text/html").querySelector('meta[name="description"]')?.getAttribute("content");
+  return readResults(description);
+}
+
+function readFeed(xml, parseDOM) {
+  const root = parseDOM(xml, "application/xml").documentElement;
+  if (root?.namespaceURI !== ATOM || root.localName !== "feed") return [];
+  const child = (el, ns, name) => [...el.children]
+    .find((node) => node.namespaceURI === ns && node.localName === name)?.textContent?.trim();
+  const channelId = child(root, YT_NS, "channelId");
+  if (channelId && channelId !== CHANNEL) return [];
+  return [...root.children].filter((e) => e.namespaceURI === ATOM && e.localName === "entry")
+    .map((entry) => ({
+      id: child(entry, YT_NS, "videoId"),
+      channelId: child(entry, YT_NS, "channelId"),
+      title: child(entry, ATOM, "title"),
+      description: entry.getElementsByTagNameNS(MRSS, "description")[0]?.textContent ??
+        child(entry, ATOM, "summary") ?? child(entry, ATOM, "content"),
+    }))
+    .filter((e) => VIDEO_ID.test(e.id ?? "") && (!e.channelId || e.channelId === CHANNEL));
+}
+
+function requestText(request, url, timeout = 15_000) {
+  return new Promise((resolve) => {
+    request({
+      method: "GET", url: url.href, timeout, anonymous: true,
+      headers: {
+        "Accept-Language": "en-US,en;q=0.9",
+        "Cache-Control": "no-cache, no-store, max-age=0",
+        Pragma: "no-cache",
+      },
+      onload: (response) => {
+        try {
+          const final = new URL(response.finalUrl || url);
+          const sameVideo = url.pathname !== "/watch" ||
+            (final.pathname === "/watch" && final.searchParams.get("v") === url.searchParams.get("v"));
+          const samePlaylist = url.pathname !== "/playlist" ||
+            (final.pathname === "/playlist" && final.searchParams.get("list") === PLAYLIST);
+          resolve((response.status === 200 && final.origin === ORIGIN && sameVideo && samePlaylist &&
+            (response.responseText?.length || 0) <= MAX_BODY) ? response.responseText ?? "" : "");
+        } catch { resolve(""); }
+      },
+      onerror: () => resolve(""),
+      ontimeout: () => resolve(""),
+      onabort: () => resolve(""),
+    });
+  });
+}
+
+export function createTennesseeLookup({ request, parseDOM, now = Date.now }) {
+  const pending = new Map(), positives = new Map(), videoRequests = new Map();
+  let catalogue, playlist, rss;
+  const get = (path, parameters, timeout) =>
+    requestText(request, new URL(path + "?" + new URLSearchParams(parameters), ORIGIN), timeout);
+  const list = () => catalogue ??= get("/channel/" + CHANNEL + "/videos", {
+    hl: "en", persist_hl: "1", _: now(),
+  }).then(readCatalogue).catch(() => []);
+  const curated = () => playlist ??= get("/playlist", {
+    list: PLAYLIST, hl: "en", _: now(),
+  }, PLAYLIST_TIMEOUT).then(readPlaylist).catch(() => []);
+  const feed = () => rss ??= get("/feeds/videos.xml", {
+    channel_id: CHANNEL, t: now(),
+  }).then((xml) => readFeed(xml, parseDOM)).catch(() => []);
+
+  function watch(id) {
+    if (!videoRequests.has(id))
+      videoRequests.set(id, get("/watch", { v: id, hl: "en", _: now() }).catch(() => ""));
+    return videoRequests.get(id);
+  }
+
+  async function pickCatalog(videos, date, turn, fromPlaylist = false) {
+    const ids = new Set(videos
+      .filter((v) => sameDraw(v.title, date, turn)).map((v) => v.id));
+    if (ids.size !== 1) return { ids, result: null };
+    const [id] = ids;
+    const result = await watch(id)
+      .then((body) => readWatch(body, id, date, turn, parseDOM, fromPlaylist)).catch(() => null);
+    return { ids, result };
+  }
+
+  async function lookup(date, turn) {
+    // Start both catalogs and each matching video as soon as its catalog
+    // arrives. Keep only one watch request even if both nominate the same ID.
+    const [main, extra] = await Promise.all([
+      list().then((items) => pickCatalog(items, date, turn)),
+      curated().then((items) => pickCatalog(items, date, turn, true)),
+    ]);
+    if (main.ids.size > 1) return null;
+    if (main.result && extra.result &&
+      (main.result.pick3 !== extra.result.pick3 || main.result.pick4 !== extra.result.pick4))
+      return { conflict: true, source: SOURCE };
+    if (main.result) return { ...main.result, source: SOURCE, via: "video" };
+    if (extra.result) return { ...extra.result, source: SOURCE, via: "playlist" };
+
+    const entries = (await feed()).filter((v) => sameDraw(v.title, date, turn));
+    const listed = new Set([...main.ids, ...(extra.ids.size === 1 ? extra.ids : [])]);
+    if (listed.size && entries.some((v) => !listed.has(v.id))) return null;
+    if (entries.length !== 1) return null;
+    const result = readResults(entries[0].description);
+    return result ? { ...result, source: SOURCE, via: "RSS" } : null;
+  }
+
+  return (date, turn) => {
+    if (typeof date !== "string" || parseDate(date) !== date ||
+      !TENNESSEE_DRAWS.some((d) => d.turn === turn)) return Promise.resolve(null);
+    const key = date + "|" + turn, timestamp = now();
+    for (const [id, entry] of positives)
+      if (entry.expires <= timestamp) positives.delete(id);
+    const cached = positives.get(key);
+    if (cached) return Promise.resolve(cached.result);
+    if (pending.has(key)) return pending.get(key);
+    const work = lookup(date, turn).then((result) => {
+      if (result?.pick3 && result?.pick4) {
+        Object.freeze(result);
+        positives.set(key, { result, expires: now() + POSITIVE_TTL });
+        if (positives.size > MAX_RESULTS) positives.delete(positives.keys().next().value);
+      }
+      return result;
+    }).finally(() => {
+      pending.delete(key);
+      if (!pending.size) {
+        catalogue = playlist = rss = undefined;
+        videoRequests.clear();
+      }
+    });
+    pending.set(key, work);
+    return work;
+  };
+}

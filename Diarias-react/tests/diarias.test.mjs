@@ -6,7 +6,7 @@ import { build } from "esbuild";
 import { firefox } from "playwright";
 import { clockSource } from "../../Mango-react/tests/time.mjs";
 
-const script = await readFile("Diarias-React.user.js", "utf8");
+const script = await readFile("Diarias-React-Tennessee-0.0.9-test.3.user.js", "utf8");
 const mango = await readFile(
   "../Mango-react/Mango-Rover-React.user.js",
   "utf8",
@@ -78,17 +78,40 @@ function apostemos(at = "2026-10-28T02:58:00Z") {
   })}';`;
 }
 
-function mockUserscript({ sources, delay, withMango, holdApostemos }) {
+function mockUserscript({ sources, delay, withMango, holdApostemos, tnResponses }) {
   window.unsafeWindow = window;
   window.exportFunction = (fn) => fn;
   window.sourceRequests = [];
+  window.tnRequests = [];
+  window.tnURLs = [];
+  window.tnEdits = [];
+  document.addEventListener("input", (event) => {
+    const code = event.target.closest?.("tr")?.dataset.code;
+    if (code?.startsWith("TN-")) window.tnEdits.push(code);
+  }, true);
   if (withMango) {
     window.GM_getValue = (_key, fallback) => fallback;
     window.GM_setValue = () => {};
     window.GM_registerMenuCommand = () => {};
   }
   window.GM_xmlhttpRequest = ({ url, onload }) => {
-    const host = new URL(url).host;
+    const parsed = new URL(url);
+    const host = parsed.host;
+    if (host === "www.youtube.com") {
+      const key = parsed.pathname === "/watch"
+        ? "/watch:" + parsed.searchParams.get("v")
+        : parsed.pathname;
+      window.tnRequests.push(key);
+      window.tnURLs.push(url);
+      const response = tnResponses[key];
+      const body = typeof response === "string" ? response : response?.body;
+      setTimeout(() => onload({
+        status: response?.status ?? (body == null ? 503 : 200),
+        responseText: body ?? "",
+        finalUrl: url,
+      }), response?.delay ?? 75);
+      return;
+    }
     if (!Object.hasOwn(sources, host))
       throw Error("Solicitud inesperada " + url);
     sourceRequests.push(host);
@@ -109,6 +132,10 @@ async function setup(
     delay = 350,
     holdApostemos = false,
     processedDraws = {},
+    tnResponses = {},
+    tnRows = [],
+    historicalRows = null,
+    historicalNativeDate = null,
   } = {},
 ) {
   const page = await browser.newPage();
@@ -137,6 +164,7 @@ async function setup(
         delay,
         withMango: order.includes(mango),
         holdApostemos,
+        tnResponses,
       })});`,
       ...order,
     ].join("\n"),
@@ -167,6 +195,13 @@ async function setup(
           }),
         { date: fecha, processedDraws },
       );
+      const selectedRows = fecha === "10/26/2026" && historicalRows ? historicalRows : tnRows;
+      if (fecha === "10/26/2026" && historicalNativeDate) body.fecha = historicalNativeDate;
+      body.filas.push(...selectedRows.map((row) => ({
+        primera: "", segunda: "", tercera: "", pick3: "", pick4: "",
+        procesado: false,
+        ...row,
+      })));
     } else throw Error("Solicitud nativa inesperada " + url);
     await route.fulfill({ json: body });
   });
@@ -250,8 +285,8 @@ test("el icono queda al lado del código con estado visible en una columna estre
 
 test("instalación propia, consultas prioritarias y animación por sorteo", async (t) => {
   const page = await setup(t, { holdApostemos: true });
-  assert.match(script, /^\/\/ @name +Diarias React$/m);
-  assert.match(script, /^\/\/ @version +0\.0\.8$/m);
+  assert.match(script, /^\/\/ @name +Diarias React \(Tennessee · Prueba\)$/m);
+  assert.match(script, /^\/\/ @version +0\.0\.9-test\.3$/m);
   assert.doesNotMatch(
     script,
     /GM_getValue|mango_react_token|loteriasrovers\.workers\.dev/,
@@ -472,4 +507,396 @@ test("cambiar de fecha durante la consulta cancela el llenado", async (t) => {
   await page.getByText("Pulsa Buscar", { exact: true }).waitFor();
   assert.equal(await rowInputs(page, "11AM").first().inputValue(), "");
   assert.equal(await page.locator("[data-diarias-react-green]").count(), 0);
+});
+
+const tnList = "/channel/UCjZL1HBaSxyhUs4ASqfuRrQ/videos";
+const tnRss = "/feeds/videos.xml";
+const tnRows = [
+  { abrev: "TN-AM", nombre: "Tennessee Morning" },
+  { abrev: "TN-MD", nombre: "Tennessee Midday" },
+  { abrev: "TN-EVEN", nombre: "Tennessee Evening" },
+  { abrev: "TN-OTHER", nombre: "Tennessee Evening" },
+];
+const tnIds = {
+  Morning: "morning0123",
+  Midday: "midday01234",
+  Evening: "evening0123",
+};
+const tnTitle = (turn, date = "10/27/2026") =>
+  "Tennessee Lottery " + turn + "_C3_C4_WB " + date;
+const tnDescription = "Cash3_WildBall (0) (1) (2) (9)\nCash4_WildBall (0) (0) (3) (4) (8)";
+const htmlData = (name, value) =>
+  "<script>var " + name + " = " + JSON.stringify(value) + ";</script>";
+function tnCatalog() {
+  // Both current lockup and the older renderer appear; a repeated video ID
+  // must not be mistaken for two competing titles.
+  return htmlData("ytInitialData", {
+    contents: [
+      { videoRenderer: { videoId: tnIds.Morning, title: { runs: [{ text: tnTitle("Morning") }] } } },
+      { gridVideoRenderer: { videoId: tnIds.Morning, title: { simpleText: tnTitle("Morning") } } },
+      { lockupViewModel: {
+        contentId: tnIds.Midday,
+        metadata: { lockupMetadataViewModel: { title: { content: tnTitle("Midday") } } },
+      } },
+      { compactVideoRenderer: { videoId: tnIds.Evening, title: { simpleText: tnTitle("Evening") } } },
+    ],
+    irrelevant: "Text with braces } and an escaped \" quote",
+  });
+}
+const tnWatch = (turn, shortDescription = tnDescription, title = tnTitle(turn)) =>
+  htmlData("ytInitialPlayerResponse", { videoDetails: {
+    videoId: tnIds[turn], channelId: "UCjZL1HBaSxyhUs4ASqfuRrQ", title, shortDescription,
+  } });
+const tnControl = (page, turn) =>
+  page.getByRole("button", { name: "Copiar Tennessee " + turn, exact: true });
+const tnValues = (page, code) =>
+  page.locator('tr[data-code="' + code + '"] input')
+    .evaluateAll((inputs) => inputs.map((input) => input.value));
+const tnStatus = (page, code) =>
+  page.locator('tr[data-code="' + code + '"] [role="status"]');
+
+test("Tennessee: tres turnos copian al formulario correcto, con ceros y sin Wild Ball ni publicación", async (t) => {
+  const page = await setup(t, { tnRows, tnResponses: {
+    [tnList]: tnCatalog(),
+    ["/watch:" + tnIds.Morning]: tnWatch("Morning"),
+    ["/watch:" + tnIds.Midday]: tnWatch("Midday", "Cash3_WildBall (0) (2) (3) (9)\nCash4_WildBall (0) (1) (3) (4) (8)"),
+    ["/watch:" + tnIds.Evening]: tnWatch("Evening", "") +
+      '<meta name="description" content="Cash3_WildBall (0) (3) (4) (9) Cash4_WildBall (0) (2) (3) (4) (8)">',
+  } });
+  assert.deepEqual(await page.evaluate(() => window.tnRequests), []);
+  assert.equal(await tnControl(page, "Morning").count(), 1);
+  assert.equal(await tnControl(page, "Evening").count(), 1); // no button on the unrelated code
+  await page.evaluate(() => {
+    for (const b of document.querySelectorAll('button[aria-label^="Copiar Tennessee"]')) b.click();
+  });
+  for (const code of ["TN-AM", "TN-MD", "TN-EVEN"])
+    await tnStatus(page, code).filter({ hasText: "Copiado" }).waitFor();
+  assert.deepEqual(await tnValues(page, "TN-AM"), ["12", "00", "34", "012", "0034"]);
+  assert.deepEqual(await tnValues(page, "TN-MD"), ["23", "01", "34", "023", "0134"]);
+  assert.deepEqual(await tnValues(page, "TN-EVEN"), ["34", "02", "34", "034", "0234"]);
+  assert.deepEqual(await tnValues(page, "TN-OTHER"), ["", "", "", "", ""]);
+  const requests = await page.evaluate(() => window.tnRequests);
+  assert.equal(requests.filter((x) => x === tnList).length, 1);
+  assert.equal(requests.filter((x) => x === tnPlaylist).length, 1);
+  assert.equal(requests.length, 5);
+  await tnControl(page, "Morning").click();
+  await tnStatus(page, "TN-AM").filter({ hasText: "Coincide" }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.tnRequests), requests);
+});
+
+test("Tennessee: cae a RSS oficial por falta de video utilizable y cruza fecha y turno del título", async (t) => {
+  const xml = '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">' +
+    '<entry><yt:videoId>morning0123</yt:videoId><title>' + tnTitle("Morning", "10/26/2026") + '</title><media:group><media:description>' + tnDescription + '</media:description></media:group></entry>' +
+    '<entry><yt:videoId>midday01234</yt:videoId><title>' + tnTitle("Midday") + '</title><summary>' + tnDescription + '</summary></entry>' +
+    '<entry><yt:videoId>evening0123</yt:videoId><title>' + tnTitle("Evening") + '</title><media:group><media:description>Cash3_WildBall (0) (8) (7) (9) Cash4_WildBall (0) (4) (5) (6) (8)</media:description></media:group></entry></feed>';
+  const page = await setup(t, { tnRows, tnResponses: {
+    [tnList]: tnCatalog(),
+    ["/watch:" + tnIds.Evening]: { status: 503 },
+    [tnRss]: xml,
+  } });
+  await tnControl(page, "Evening").click();
+  await tnStatus(page, "TN-EVEN").filter({ hasText: "Copiado" }).waitFor();
+  assert.deepEqual(await tnValues(page, "TN-EVEN"), ["87", "04", "56", "087", "0456"]);
+  assert.deepEqual(await page.evaluate(() => window.tnRequests), [tnList, tnPlaylist, "/watch:" + tnIds.Evening, tnRss]);
+});
+
+test("Tennessee: no escribe con números parciales o fecha del video incompatible; permite reintentar", async (t) => {
+  const page = await setup(t, { tnRows, tnResponses: {
+    [tnList]: tnCatalog(),
+    ["/watch:" + tnIds.Morning]: tnWatch("Morning", "Cash3_WildBall (0) (1) (2) (9)"),
+    ["/watch:" + tnIds.Midday]: tnWatch("Midday", tnDescription, tnTitle("Midday", "10/26/2026")),
+  } });
+  await tnControl(page, "Morning").click();
+  await tnStatus(page, "TN-AM").filter({ hasText: "Sin resultado" }).waitFor();
+  await tnControl(page, "Morning").click();
+  await tnStatus(page, "TN-AM").filter({ hasText: "Sin resultado" }).waitFor();
+  await tnControl(page, "Midday").click();
+  await tnStatus(page, "TN-MD").filter({ hasText: "Sin resultado" }).waitFor();
+  assert.deepEqual(await tnValues(page, "TN-AM"), ["", "", "", "", ""]);
+  assert.deepEqual(await tnValues(page, "TN-MD"), ["", "", "", "", ""]);
+  const requests = await page.evaluate(() => window.tnRequests);
+  assert.equal(requests.filter((x) => x === "/watch:" + tnIds.Morning).length, 2);
+});
+
+test("Tennessee: si cambia la fecha mientras llega YouTube no modifica Central", async (t) => {
+  const page = await setup(t, { tnRows, tnResponses: {
+    [tnList]: tnCatalog(),
+    ["/watch:" + tnIds.Morning]: { body: tnWatch("Morning"), delay: 600 },
+  } });
+  await tnControl(page, "Morning").click();
+  await page.waitForFunction(() => window.tnRequests.includes("/watch:morning0123"));
+  await page.evaluate(() => fx.setDate("26 oct 2026"));
+  await tnStatus(page, "TN-AM").filter({ hasText: "Pulsa Buscar" }).waitFor();
+  assert.deepEqual(await tnValues(page, "TN-AM"), ["", "", "", "", ""]);
+});
+
+test("Tennessee: el alias TN-MORNING funciona solo cuando es unívoco y no llena una fila procesada distinta", async (t) => {
+  const ambiguous = await setup(t, { tnRows: [
+    ...tnRows, { abrev: "TN-MORNING", nombre: "Tennessee Morning" },
+  ] });
+  assert.equal(await tnControl(ambiguous, "Morning").count(), 0);
+  const processed = await setup(t, {
+    tnRows: [{ abrev: "TN-MORNING", nombre: "Tennessee Morning", procesado: true,
+      primera: "11", segunda: "11", tercera: "11", pick3: "111", pick4: "1111" }],
+    tnResponses: { [tnList]: tnCatalog(), ["/watch:" + tnIds.Morning]: tnWatch("Morning") },
+  });
+  await tnControl(processed, "Morning").click();
+  await tnStatus(processed, "TN-MORNING").filter({ hasText: "Revisa la fila" }).waitFor();
+  assert.deepEqual(await tnValues(processed, "TN-MORNING"), ["11", "11", "11", "111", "1111"]);
+});
+
+const tnPlaylist = "/playlist";
+const tnPlaylistId = "PLB3Zvld5S8iHIjRB3ZJSVmV-oDnGxghAx";
+const tnOfficialChannel = "UCjZL1HBaSxyhUs4ASqfuRrQ";
+const tnPlaylistMorning = "playmorn012";
+const tnPlaylistMidday = "playmday012";
+function playlistCatalogue(entries, owner = tnOfficialChannel) {
+  // Same contents/sidebar layout and lockup rendering observed on YouTube.
+  return htmlData("ytInitialData", {
+    metadata: { playlistMetadataRenderer: { title: "Cash 3 & Cash 4 Drawings" } },
+    sidebar: { playlistSidebarRenderer: { items: [
+      { playlistSidebarSecondaryInfoRenderer: { videoOwner: { videoOwnerRenderer: {
+        navigationEndpoint: { browseEndpoint: { browseId: owner } },
+      } } } },
+    ] } },
+    contents: { twoColumnBrowseResultsRenderer: { tabs: [
+      { tabRenderer: { selected: true, content: { sectionListRenderer: { contents: [
+        { itemSectionRenderer: { contents: entries.map(({ id, title }) =>
+          ({ lockupViewModel: {
+            contentId: id, contentType: "LOCKUP_CONTENT_TYPE_VIDEO",
+            metadata: { lockupMetadataViewModel: { title: { content: title } } },
+          } })),
+        } },
+      ] } } } },
+    ] } },
+  });
+}
+function playlistWatch(turn, id, description = tnDescription, owner = tnOfficialChannel) {
+  return htmlData("ytInitialPlayerResponse", { videoDetails: {
+    videoId: id, channelId: owner, title: tnTitle(turn), shortDescription: description,
+  } });
+}
+function morningRss() {
+  return '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">' +
+    '<entry><yt:videoId>morning0123</yt:videoId><title>' + tnTitle("Morning") +
+    '</title><media:group><media:description>' + tnDescription + '</media:description></media:group></entry></feed>';
+}
+
+test("playlist: prellena desde la lista oficial aunque falle la página principal", async (t) => {
+  const page = await setup(t, { tnRows, tnResponses: {
+    [tnList]: { status: 503 },
+    [tnPlaylist]: playlistCatalogue([
+      { id: tnIds.Morning, title: tnTitle("Morning", "10/26/2026") },
+      { id: tnPlaylistMorning, title: tnTitle("Morning") },
+    ]),
+    ["/watch:" + tnPlaylistMorning]: playlistWatch("Morning", tnPlaylistMorning),
+  } });
+  await tnControl(page, "Morning").click();
+  await tnStatus(page, "TN-AM").filter({ hasText: "Copiado" }).waitFor({timeout:1500});
+  assert.deepEqual(await tnValues(page, "TN-AM"), ["12", "00", "34", "012", "0034"]);
+  assert.match(await tnStatus(page, "TN-AM").getAttribute("title"), /playlist/i);
+  const requests = await page.evaluate(() => window.tnRequests);
+  assert.deepEqual(requests, [tnList, tnPlaylist, "/watch:" + tnPlaylistMorning]);
+  const urls = await page.evaluate(() => window.tnURLs);
+  const url = new URL(urls.find((x) => new URL(x).pathname === tnPlaylist));
+  assert.equal(url.searchParams.get("list"), tnPlaylistId);
+  assert.equal(url.searchParams.has("si"), false);
+});
+
+test("playlist: un mismo ID de los dos catálogos se descarga una vez y se mantiene origen principal", async (t) => {
+  const page = await setup(t, { tnRows, tnResponses: {
+    [tnList]: tnCatalog(),
+    [tnPlaylist]: playlistCatalogue([
+      { id: tnIds.Morning, title: tnTitle("Morning") },
+      { id: tnIds.Midday, title: tnTitle("Midday") },
+    ]),
+    ["/watch:" + tnIds.Morning]: tnWatch("Morning"),
+    ["/watch:" + tnIds.Midday]: tnWatch("Midday"),
+  } });
+  await page.evaluate(() => {
+    document.querySelector('button[aria-label="Copiar Tennessee Morning"]').click();
+    document.querySelector('button[aria-label="Copiar Tennessee Midday"]').click();
+  });
+  for (const code of ["TN-AM", "TN-MD"]) {
+    await tnStatus(page, code).filter({ hasText: "Copiado" }).waitFor();
+    assert.doesNotMatch(await tnStatus(page, code).getAttribute("title"), /playlist|RSS/i);
+  }
+  const requests = await page.evaluate(() => window.tnRequests);
+  assert.deepEqual(requests.slice().sort(), [
+    tnList, tnPlaylist, "/watch:" + tnIds.Morning, "/watch:" + tnIds.Midday,
+  ].sort());
+});
+
+test("playlist: dos videos oficiales distintos llenan solo si coinciden, si discrepan no tocan la fila", async (t) => {
+  const page = await setup(t, { tnRows, tnResponses: {
+    [tnList]: tnCatalog(),
+    [tnPlaylist]: playlistCatalogue([
+      { id: tnPlaylistMorning, title: tnTitle("Morning") },
+      { id: tnPlaylistMidday, title: tnTitle("Midday") },
+    ]),
+    ["/watch:" + tnIds.Morning]: tnWatch("Morning"),
+    ["/watch:" + tnIds.Midday]: tnWatch("Midday"),
+    ["/watch:" + tnPlaylistMorning]: playlistWatch("Morning", tnPlaylistMorning,
+      "Cash3_WildBall (9)(1)(2)(9) Cash4_WildBall (0)(0)(3)(4)(8)"),
+    ["/watch:" + tnPlaylistMidday]: playlistWatch("Midday", tnPlaylistMidday),
+  } });
+  await tnControl(page, "Morning").click();
+  await tnStatus(page, "TN-AM").filter({ hasText: "Resultados distintos" }).waitFor();
+  assert.deepEqual(await tnValues(page, "TN-AM"), ["", "", "", "", ""]);
+  await tnControl(page, "Midday").click();
+  await tnStatus(page, "TN-MD").filter({ hasText: "Copiado" }).waitFor();
+  assert.doesNotMatch(await tnStatus(page, "TN-MD").getAttribute("title"), /playlist/i);
+  assert.deepEqual(await tnValues(page, "TN-MD"), ["12", "00", "34", "012", "0034"]);
+});
+
+test("playlist: un video ajeno o una lista sin dueño oficial no llena por sí solo", async (t) => {
+  const page = await setup(t, { tnRows, tnResponses: {
+    [tnList]: { status: 503 },
+    [tnPlaylist]: playlistCatalogue([{ id: tnPlaylistMorning, title: tnTitle("Morning") }]),
+    ["/watch:" + tnPlaylistMorning]: playlistWatch("Morning", tnPlaylistMorning, tnDescription, "UC0000000000000000000000"),
+  } });
+  await tnControl(page, "Morning").click();
+  await tnStatus(page, "TN-AM").filter({ hasText: "Sin resultado" }).waitFor();
+  assert.deepEqual(await tnValues(page, "TN-AM"), ["", "", "", "", ""]);
+  const wrongOwner = await setup(t, { tnRows, tnResponses: {
+    [tnList]: { status: 503 },
+    [tnPlaylist]: playlistCatalogue([{ id: tnPlaylistMorning, title: tnTitle("Morning") }], "UC0000000000000000000000"),
+    ["/watch:" + tnPlaylistMorning]: playlistWatch("Morning", tnPlaylistMorning),
+    [tnRss]: morningRss(),
+  } });
+  await tnControl(wrongOwner, "Morning").click();
+  await tnStatus(wrongOwner, "TN-AM").filter({ hasText: "Copiado" }).waitFor();
+  assert.match(await tnStatus(wrongOwner, "TN-AM").getAttribute("title"), /RSS/);
+  assert.deepEqual(await wrongOwner.evaluate(() => window.tnRequests), [tnList, tnPlaylist, tnRss]);
+});
+
+test("playlist: HTML malformado no bloquea el respaldo RSS oficial", async (t) => {
+  const page = await setup(t, { tnRows, tnResponses: {
+    [tnList]: tnCatalog(),
+    [tnPlaylist]: '<script>var ytInitialData = {"metadata": {</script>',
+    ["/watch:" + tnIds.Morning]: { status: 503 },
+    [tnRss]: morningRss(),
+  } });
+  await tnControl(page, "Morning").click();
+  await tnStatus(page, "TN-AM").filter({ hasText: "Copiado" }).waitFor();
+  assert.match(await tnStatus(page, "TN-AM").getAttribute("title"), /RSS/);
+  assert.deepEqual(await tnValues(page, "TN-AM"), ["12", "00", "34", "012", "0034"]);
+  assert.deepEqual(await page.evaluate(() => window.tnRequests), [
+    tnList, tnPlaylist, "/watch:" + tnIds.Morning, tnRss,
+  ]);
+});
+
+const tnYesterdayDate = "10/26/2026";
+const tnHistoricalIds = { Morning: "oldmorning1", Midday: "oldmidday01", Evening: "oldevening1" };
+const oldRows = [
+  { abrev: "TN-MORNING", nombre: "Tennessee Morning", procesado: true,
+    primera: "12", segunda: "00", tercera: "34", pick3: "012", pick4: "0034" },
+  { abrev: "TN-MD", nombre: "Tennessee Midday", procesado: true,
+    primera: "23", segunda: "00", tercera: "34", pick3: "123", pick4: "0034" },
+];
+function tnLookupYesterday(delay = 0) {
+  return {
+    [tnList]: htmlData("ytInitialData", { contents: [
+      ...Object.entries(tnHistoricalIds).map(([turn, videoId]) =>
+        ({ videoRenderer: { videoId, title: { simpleText: tnTitle(turn, tnYesterdayDate) } } })),
+      { videoRenderer: { videoId: tnIds.Morning, title: { simpleText: tnTitle("Morning") } } },
+    ] }),
+    ...Object.fromEntries(Object.entries(tnHistoricalIds).map(([turn, id]) => [
+      "/watch:" + id,
+      {
+        delay,
+        body: htmlData("ytInitialPlayerResponse", { videoDetails: {
+          channelId: tnOfficialChannel, videoId: id, title: tnTitle(turn, tnYesterdayDate),
+          shortDescription: tnDescription,
+        } }),
+      },
+    ])),
+  };
+}
+const tnHistoricalControl = (page, turn) =>
+  page.getByRole("button", { name: "Verificar Tennessee " + turn, exact: true });
+const tnAction = (page, turn) =>
+  page.getByRole("button", { name: new RegExp("^(Copiar|Verificar) Tennessee " + turn + "$") });
+async function changeToYesterday(page, search = true) {
+  await page.evaluate(() => fx.setDate("26 oct 2026"));
+  await page.getByRole("button", { name: "26 oct 2026", exact: true }).waitFor();
+  if (search) {
+    await page.getByRole("button", { name: "Buscar", exact: true }).click();
+    // Preserve UI/native event ordering of existing tests.
+    await page.waitForTimeout(220);
+  }
+}
+
+test("histórico: Buscar permite verificar coincidencia y diferencia sin copiar ni escribir", async (t) => {
+  const page = await setup(t, { tnRows: oldRows, historicalRows: oldRows, tnResponses: tnLookupYesterday() });
+  await changeToYesterday(page);
+  await tnAction(page, "Morning").click();
+  const morningStatus = tnStatus(page, "TN-MORNING").filter({ hasText: /^(Coincide|Pulsa Buscar)$/ });
+  await morningStatus.waitFor();
+  assert.equal(await morningStatus.textContent(), "Coincide");
+  assert.equal(await tnHistoricalControl(page, "Morning").count(), 1);
+  await tnHistoricalControl(page, "Midday").click();
+  await tnStatus(page, "TN-MD").filter({ hasText: "Resultados distintos" }).waitFor();
+  assert.deepEqual(await tnValues(page, "TN-MORNING"), ["12", "00", "34", "012", "0034"]);
+  assert.deepEqual(await tnValues(page, "TN-MD"), ["23", "00", "34", "123", "0034"]);
+  assert.deepEqual(await page.evaluate(() => tnEdits), []);
+  const requests = await page.evaluate(() => tnRequests);
+  assert.ok(requests.includes("/watch:" + tnHistoricalIds.Morning));
+  assert.ok(!requests.includes("/watch:" + tnIds.Morning));
+});
+
+test("histórico: no consulta sin Buscar o con una fecha de respuesta distinta", async (t) => {
+  const page = await setup(t, {
+    tnRows: oldRows, historicalRows: oldRows,
+    historicalNativeDate: "10/25/2026", tnResponses: tnLookupYesterday(),
+  });
+  await changeToYesterday(page, false);
+  await tnHistoricalControl(page, "Morning").click();
+  await tnStatus(page, "TN-MORNING").filter({ hasText: "Pulsa Buscar" }).waitFor();
+  assert.deepEqual(await page.evaluate(() => tnRequests), []);
+  await page.getByRole("button", { name: "Buscar", exact: true }).click();
+  await page.waitForTimeout(220);
+  await tnHistoricalControl(page, "Morning").click();
+  await tnStatus(page, "TN-MORNING").filter({ hasText: "Pulsa Buscar" }).waitFor();
+  assert.deepEqual(await page.evaluate(() => tnRequests), []);
+  assert.deepEqual(await page.evaluate(() => tnEdits), []);
+});
+
+test("histórico: si cambia de fecha durante la consulta no muestra una coincidencia vieja", async (t) => {
+  const page = await setup(t, { tnRows: oldRows, historicalRows: oldRows, tnResponses: tnLookupYesterday(650) });
+  await changeToYesterday(page);
+  await tnHistoricalControl(page, "Morning").click();
+  await page.waitForFunction(() => tnRequests.includes("/watch:oldmorning1"));
+  await page.evaluate(() => fx.setDate("27 oct 2026"));
+  await tnStatus(page, "TN-MORNING").filter({ hasText: "Pulsa Buscar" }).waitFor();
+  assert.equal(await tnStatus(page, "TN-MORNING").filter({ hasText: "Coincide" }).count(), 0);
+  assert.deepEqual(await tnValues(page, "TN-MORNING"), ["12", "00", "34", "012", "0034"]);
+  assert.deepEqual(await page.evaluate(() => tnEdits), []);
+});
+
+test("histórico: un campo que cambió en pantalla deja de probar el guardado", async (t) => {
+  const page = await setup(t, { tnRows: oldRows, historicalRows: oldRows, tnResponses: tnLookupYesterday(650) });
+  await changeToYesterday(page);
+  await tnHistoricalControl(page, "Morning").click();
+  await page.waitForFunction(() => tnRequests.includes("/watch:oldmorning1"));
+  await page.evaluate(() => fx.values("TN-MORNING", { pick3: "333" }));
+  await tnStatus(page, "TN-MORNING").filter({ hasText: "Revisa la fila" }).waitFor();
+  assert.deepEqual(await tnValues(page, "TN-MORNING"), ["12", "00", "34", "333", "0034"]);
+  assert.deepEqual(await page.evaluate(() => tnEdits), []);
+});
+
+test("histórico: permite comprobar una vista bloqueada contra edición, pero no otro servidor", async (t) => {
+  const page = await setup(t, { tnRows: oldRows, historicalRows: oldRows, tnResponses: tnLookupYesterday() });
+  await page.evaluate(() => fx.setReadOnly(true));
+  await changeToYesterday(page);
+  await tnHistoricalControl(page, "Morning").click();
+  await tnStatus(page, "TN-MORNING").filter({ hasText: "Coincide" }).waitFor();
+  const requests = await page.evaluate(() => tnRequests);
+  await page.evaluate(() => fx.setServer("SECUNDARIO"));
+  await page.getByRole("button", { name: "Buscar", exact: true }).click();
+  await page.waitForTimeout(220);
+  assert.equal(await tnHistoricalControl(page, "Morning").isEnabled(), false);
+  assert.equal(await tnStatus(page, "TN-MORNING").filter({ hasText: "Coincide" }).count(), 0);
+  assert.deepEqual(await page.evaluate(() => tnRequests), requests);
+  assert.deepEqual(await page.evaluate(() => tnEdits), []);
 });

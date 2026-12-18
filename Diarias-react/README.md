@@ -15,3 +15,14 @@ npm run build
 npm run check
 npm test
 ```
+
+## Variante privada de Tennessee
+
+El instalador local de prueba se genera como **Diarias-React-Tennessee-0.0.9-test.3.user.js**. Desactiva primero Diarias React 0.0.8 en Tampermonkey para no tener dos controles SALV. La copia de prueba no se autoactualiza. Para volver, desactívala y vuelve a activar 0.0.8.
+
+En Central pulsa **Buscar** para confirmar fecha y servidor. **Copiar** aparece junto a los códigos de Tennessee Morning, Midday y Evening. Consulta los videos principales del canal oficial en YouTube y la playlist Cash 3 & Cash 4 Drawings en paralelo. Busca la fecha y turno en el título y lee los números en la descripción. Si el mismo video aparece en ambas listas lo consulta una sola vez; si dos videos oficiales muestran números distintos no llena. Usa RSS si ninguna lista aporta un resultado válido. Omite Wild Ball. Prellena Pick 3 y Pick 4; los premios derivados los calcula Central. Tú revisas y pulsas **Procesar** si corresponde. Sin consulta periódica ni sobrescritura de números distintos.
+
+
+### Fechas anteriores
+
+Cambia la fecha y pulsa **Buscar** en el servidor PRINCIPAL. En histórico, **Verificar** compara los dos Picks que Central devolvió para esa misma fecha con YouTube. Informa **Coincide** o **Resultados distintos** sin escribir, cambiar casillas o procesar. El botón **Copiar** de hoy conserva su comportamiento y sus protecciones.

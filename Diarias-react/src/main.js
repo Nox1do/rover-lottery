@@ -1,13 +1,26 @@
 import { createCentralAdapter } from "../../Mango-react/src/central.js";
 import { installNativeObserver } from "../../Mango-react/src/native.js";
 import { createSalvButtons } from "./salv-buttons.js";
+import { createTennesseeButtons } from "./tennessee-buttons.js";
+import { createTennesseeLookup } from "./tennessee-source.js";
+import { createTennesseeHistory } from "./tennessee-history.js";
 import style from "./style.css";
 
-const central = createCentralAdapter(document, window, scheduleRender);
+const central = createCentralAdapter(document, window, centralChanged);
+const history = createTennesseeHistory(central, document, centralChanged);
 const buttons = createSalvButtons(central, document, {
   request: GM_xmlhttpRequest,
   parseHtml: (html) => new DOMParser().parseFromString(html, "text/html"),
 });
+const tennessee = createTennesseeButtons(
+  central,
+  document,
+  createTennesseeLookup({
+    request: GM_xmlhttpRequest,
+    parseDOM: (source, type) => new DOMParser().parseFromString(source, type),
+  }),
+  history,
+);
 let scheduled = false;
 const observing =
   typeof unsafeWindow !== "undefined" &&
@@ -15,8 +28,16 @@ const observing =
   installNativeObserver(
     unsafeWindow,
     (fn, target) => exportFunction(fn, target),
-    central.onNative,
+    (event) => {
+      history.onNative(event);
+      central.onNative(event);
+    },
   );
+
+function centralChanged() {
+  history.sync();
+  scheduleRender();
+}
 
 function scheduleRender() {
   if (!observing || scheduled) return;
@@ -24,6 +45,7 @@ function scheduleRender() {
   setTimeout(() => {
     scheduled = false;
     buttons.sync();
+    tennessee.sync();
   }, 0);
 }
 

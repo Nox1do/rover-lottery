@@ -1,21 +1,21 @@
-[data-diarias-react-lottery] {
+:is([data-diarias-react-lottery], [data-diarias-tn-lottery]) {
   display: grid !important;
   grid-template-columns: max-content minmax(1.65rem, 1fr);
   align-items: center;
   column-gap: 6px;
 }
 
-[data-diarias-react-lottery] > .font-medium {
+:is([data-diarias-react-lottery], [data-diarias-tn-lottery]) > .font-medium {
   grid-row: 1;
   grid-column: 1 / -1;
 }
 
-[data-diarias-react-lottery] > [data-slot="badge"] {
+:is([data-diarias-react-lottery], [data-diarias-tn-lottery]) > [data-slot="badge"] {
   grid-area: 2 / 1;
   margin-block-start: 0;
 }
 
-[data-diarias-react-lottery] > .diarias-react {
+:is([data-diarias-react-lottery], [data-diarias-tn-lottery]) > .diarias-react {
   grid-area: 2 / 2;
   display: flex;
   flex-wrap: nowrap;
@@ -193,4 +193,10 @@ input[data-diarias-react-green] {
   background-color: #d4edda !important;
   border-color: #28a745 !important;
   color: #14532d !important;
+}
+
+.diarias-tn button {
+  width: auto;
+  padding-inline: 0.4rem;
+  font: inherit;
 }

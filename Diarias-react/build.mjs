@@ -1,24 +1,23 @@
 import { build } from "esbuild";
 import { readFile, writeFile } from "node:fs/promises";
 
-const { version } = JSON.parse(await readFile("package.json", "utf8"));
-const raw =
-  "https://raw.githubusercontent.com/Nox1do/rover-lottery/salv-llenar-tini-apostemos/Diarias-react/";
+const version = "0.0.9-test.3";
+const output = "Diarias-React-Tennessee-0.0.9-test.3.user.js";
 const header = `// ==UserScript==
-// @name         Diarias React
-// @namespace    https://github.com/Nox1do/rover-lottery/Diarias-react
+// @name         Diarias React (Tennessee · Prueba)
+// @namespace    https://github.com/Nox1do/rover-lottery/Diarias-react/tennessee-preview
 // @version      ${version}
-// @description  Llena los resultados de SALV 11AM y SALV 9PM en Central.
+// @description  Prueba privada: SALV más Copiar para los tres sorteos de Tennessee, sin procesar.
 // @match        https://central.roversport.net/*
 // @connect      tini.algorym.cloud
 // @connect      ilottery.loto.sv
+// @connect      www.youtube.com
 // @grant        GM_xmlhttpRequest
 // @grant        unsafeWindow
 // @sandbox      JavaScript
 // @run-at       document-start
 // @noframes
-// @updateURL    ${raw}Diarias-React.meta.js
-// @downloadURL  ${raw}Diarias-React.user.js
+// @downloadURL  none
 // ==/UserScript==
 `;
 const result = await build({
@@ -30,13 +29,9 @@ const result = await build({
   legalComments: "none",
   write: false,
 });
-for (const [file, content] of [
-  ["Diarias-React.meta.js", header],
-  ["Diarias-React.user.js", header + "\n" + result.outputFiles[0].text],
-]) {
-  if (process.argv.includes("--check")) {
-    if ((await readFile(file, "utf8")) !== content)
-      throw Error(`Build desactualizado: ${file}`);
-  } else await writeFile(file, content);
-}
-console.log(`Diarias React ${version}`);
+const content = header + "\n" + result.outputFiles[0].text;
+if (process.argv.includes("--check")) {
+  if ((await readFile(output, "utf8")) !== content)
+    throw Error("Build desactualizado: " + output);
+} else await writeFile(output, content);
+console.log("Diarias React · Prueba Tennessee " + version);

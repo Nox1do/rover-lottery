@@ -13,6 +13,32 @@ export function createVideoButtons(central, doc, lookup, history) {
   const controls = new Map(), pending = new Set(), feedback = new Map();
   const historicalPending = new Map(), historicalDiagnostics = new Map();
   const waitingClicks = new Map();
+  const highlights = new Map();
+
+  function highlight(draw, row, snap, numbers) {
+    highlights.get(draw)?.clear();
+    const inputs = FIELD_NAMES.map(name => row.inputs[name]);
+    for (const input of inputs) {
+      input.classList.add("diarias-filled", "diarias-flash");
+    }
+    const timer = setTimeout(() => {
+      for (const input of inputs) input.classList.remove("diarias-flash");
+    }, 1000);
+    function clear() {
+      clearTimeout(timer);
+      for (const input of inputs) input.classList.remove("diarias-filled", "diarias-flash");
+      row.el.removeEventListener("input", clear, true);
+      highlights.delete(draw);
+    }
+    row.el.addEventListener("input", clear, true);
+    highlights.set(draw, {
+      clear,
+      matches: (current, view) => current?.el === row.el && current.code === row.code &&
+        view.selectedDate === snap.date && view.server === snap.server &&
+        FIELD_NAMES.every((name, i) => current.inputs[name] === inputs[i] && inputs[i].value === numbers[name]),
+    });
+  }
+
   let writeQueue = Promise.resolve();
 
   function cancelWaiting(draw) {
@@ -211,7 +237,9 @@ export function createVideoButtons(central, doc, lookup, history) {
           ? "Copiado" : "Revisa la fila";
       });
       writeQueue = work.catch(() => {});
-      show(draw, code, await work, hint);
+      const message = await work;
+      if (message === "Copiado") highlight(draw, sameRow(), snap, numbers);
+      show(draw, code, message, hint);
     } catch (error) {
       show(draw, code, error.message === "context_changed" ? "Pulsa Buscar" : "Revisa la fila");
     } finally {
@@ -229,6 +257,8 @@ export function createVideoButtons(central, doc, lookup, history) {
     const diagnostic = historicalMode ? history.diagnostic(view) : null;
     for (const draw of VIDEO_DRAWS) {
       const row = view.active ? select(draw) : null;
+      const highlightState = highlights.get(draw);
+      if (highlightState && !highlightState.matches(row, view)) highlightState.clear();
       const badge = row && [...row.el.querySelectorAll('[data-slot="badge"]')]
         .find((node) => node.textContent.trim() === row.code);
       if (historicalProof && row) history.notePaint(historicalProof, row);

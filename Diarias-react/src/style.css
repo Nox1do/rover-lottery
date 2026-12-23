@@ -200,3 +200,13 @@ input[data-diarias-react-green] {
   padding-inline: 0.4rem;
   font: inherit;
 }
+
+input.diarias-filled {
+  font-weight: 700 !important;
+  transition-property: box-shadow !important;
+}
+input.diarias-filled.diarias-flash {
+  background-color: #d1fae5 !important;
+  color: #065f46 !important;
+  transition: none !important;
+}

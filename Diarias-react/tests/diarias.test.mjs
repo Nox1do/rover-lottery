@@ -6,7 +6,7 @@ import { build } from "esbuild";
 import { firefox } from "playwright";
 import { clockSource } from "../../Mango-react/tests/time.mjs";
 
-const script = await readFile("Diarias-React-Tennessee-0.0.9-test.8.user.js", "utf8");
+const script = await readFile("Diarias-React-Tennessee-0.0.9-test.9.user.js", "utf8");
 const mango = await readFile(
   "../Mango-react/Mango-Rover-React.user.js",
   "utf8",
@@ -360,7 +360,7 @@ test("el icono queda al lado del código con estado visible en una columna estre
 test("instalación propia, consultas prioritarias y animación por sorteo", async (t) => {
   const page = await setup(t, { holdApostemos: true });
   assert.match(script, /^\/\/ @name +Diarias React \(Tennessee · Prueba\)$/m);
-  assert.match(script, /^\/\/ @version +0\.0\.9-test\.8$/m);
+  assert.match(script, /^\/\/ @version +0\.0\.9-test\.9$/m);
   assert.doesNotMatch(
     script,
     /GM_getValue|mango_react_token|loteriasrovers\.workers\.dev/,
@@ -1346,4 +1346,24 @@ test("DC: RSS del canal recupera Night, conserva ceros y descarta Evening de otr
   await page.getByRole("button", { name: "Copiar Washington D.C Evening" }).click();
   await tnStatus(page, "DC-EVEN").filter({ hasText: "Sin resultado" }).waitFor();
   assert.deepEqual(await tnValues(page, "DC-EVEN"), ["", "", "", "", ""]);
+});
+
+test("DC y Tennessee: verde temporal en las cinco casillas y negrita hasta editar", async t => {
+  const page = await setup(t, {
+    tnRows: [...dcRows, ...tnRows],
+    tnResponses: { ...dcResponses(), [tnList]: tnCatalog(), ["/watch:" + tnIds.Midday]: tnWatch("Midday") },
+  });
+  for (const [code, name] of [...dcCases.map(([code, turn]) => [code, "Washington D.C " + turn]), ["TN-MD", "Tennessee Midday"]]) {
+    const row = page.locator('tr[data-code="' + code + '"]');
+    await page.getByRole("button", { name: "Copiar " + name }).click();
+    await tnStatus(page, code).filter({ hasText: "Copiado" }).waitFor();
+    assert.deepEqual(await row.locator("input").evaluateAll(inputs => inputs.map(input =>
+      getComputedStyle(input).backgroundColor)), Array(5).fill("rgb(209, 250, 229)"));
+  }
+  await page.waitForTimeout(1100);
+  assert.equal(await page.locator("input.diarias-flash").count(), 0);
+  assert.equal(await page.locator("input.diarias-filled").count(), 20);
+  await page.locator('tr[data-code="DC-NG"] input').last().fill("5555");
+  assert.equal(await page.locator('tr[data-code="DC-NG"] input.diarias-filled').count(), 0);
+  assert.equal(await page.locator("input.diarias-filled").count(), 15);
 });

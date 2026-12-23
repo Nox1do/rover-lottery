@@ -1,8 +1,8 @@
 import { build } from "esbuild";
 import { readFile, writeFile } from "node:fs/promises";
 
-const version = "0.0.9-test.8";
-const output = "Diarias-React-Tennessee-0.0.9-test.8.user.js";
+const version = "0.0.9-test.9";
+const output = "Diarias-React-Tennessee-0.0.9-test.9.user.js";
 const header = `// ==UserScript==
 // @name         Diarias React (Tennessee · Prueba)
 // @namespace    https://github.com/Nox1do/rover-lottery/Diarias-react/tennessee-preview

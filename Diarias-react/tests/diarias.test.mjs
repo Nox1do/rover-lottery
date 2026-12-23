@@ -6,7 +6,7 @@ import { build } from "esbuild";
 import { firefox } from "playwright";
 import { clockSource } from "../../Mango-react/tests/time.mjs";
 
-const script = await readFile("Diarias-React-Tennessee-0.0.9-test.7.user.js", "utf8");
+const script = await readFile("Diarias-React-Tennessee-0.0.9-test.8.user.js", "utf8");
 const mango = await readFile(
   "../Mango-react/Mango-Rover-React.user.js",
   "utf8",
@@ -360,7 +360,7 @@ test("el icono queda al lado del código con estado visible en una columna estre
 test("instalación propia, consultas prioritarias y animación por sorteo", async (t) => {
   const page = await setup(t, { holdApostemos: true });
   assert.match(script, /^\/\/ @name +Diarias React \(Tennessee · Prueba\)$/m);
-  assert.match(script, /^\/\/ @version +0\.0\.9-test\.7$/m);
+  assert.match(script, /^\/\/ @version +0\.0\.9-test\.8$/m);
   assert.doesNotMatch(
     script,
     /GM_getValue|mango_react_token|loteriasrovers\.workers\.dev/,
@@ -1277,4 +1277,73 @@ test("test.7: si no responde YouTube lo indica, sin rellenar ni consultar otras 
   await tnStatus(page,"TN-AM").filter({hasText:"YouTube no respondió"}).waitFor({timeout:1800});
   assert.deepEqual(await tnValues(page,"TN-AM"),["","","","",""]);
   assert.deepEqual(await page.evaluate(()=>window.sourceRequests),[]);
+});
+
+const dcChannel = "UCbPNpsv-R67A2UG1_YNHEGg";
+const dcList = "/channel/" + dcChannel + "/videos";
+const dcCases = [
+  ["DC-MD", "Midday", "DC 1 Midday", "8qBoECR6wPY", "012", "0034"],
+  ["DC-EVEN", "Evening", "DC 2 Evening", "mtrNvXlXVuY", "667", "8375"],
+  ["DC-NG", "Night", "DC Lottery Night", "g_zZirsbTiY", "209", "2974"],
+];
+const dcRows = dcCases.map(([abrev, turn]) => ({ abrev, nombre: "WASHINGTON D.C " + turn.toUpperCase() }));
+function dcResponses(date = "10/27/2026") {
+  const contents = [], responses = {};
+  const balls = digits => [...digits].map(n => "(" + n + ")").join(" ");
+  for (const [, turn, prefix, videoId, p3, p4] of dcCases) {
+    const title = prefix + " " + date;
+    contents.push({ videoRenderer: { videoId, title: { simpleText: title } } });
+    const shortDescription = turn === "Night" ? "DC3 " + balls(p3) + "\nDC4 " + balls(p4)
+      : "dc3 " + balls(p3) + "\ndc4 " + balls(p4) + "\ndc5 (1) (2) (3) (4) (5)";
+    responses["/watch:" + videoId] = htmlData("ytInitialPlayerResponse", {
+      videoDetails: { videoId, title, channelId: dcChannel, shortDescription },
+    });
+  }
+  responses[dcList] = htmlData("ytInitialData", { contents });
+  return responses;
+}
+
+test("DC: tres filas y Tennessee simultáneos, sin confundir Washington estado", async t => {
+  const page = await setup(t, {
+    tnRows: [...dcRows, ...tnRows, { abrev: "WST-NG", nombre: "WASHINGTON 8PM" }],
+    tnResponses: { ...dcResponses(), [tnList]: tnCatalog(), ["/watch:" + tnIds.Midday]: tnWatch("Midday") },
+  });
+  assert.equal(await page.locator('tr[data-code="WST-NG"] .diarias-tn').count(), 0);
+  await page.evaluate(() => {
+    for (const b of document.querySelectorAll('button[aria-label^="Copiar Washington"],button[aria-label="Copiar Tennessee Midday"]')) b.click();
+  });
+  for (const [code, , , , p3, p4] of dcCases) {
+    const status = tnStatus(page, code).filter({ hasText: "Copiado" });
+    await status.waitFor();
+    assert.match(await status.getAttribute("title"), /DC Lottery Draw/);
+    assert.deepEqual((await tnValues(page, code)).slice(-2), [p3, p4]);
+  }
+  await tnStatus(page, "TN-MD").filter({ hasText: "Copiado" }).waitFor();
+  assert.equal((await page.evaluate(() => window.tnRequests)).filter(x => x === dcList).length, 1);
+});
+
+test("DC: Verificar en histórico no sobrescribe los números de Night", async t => {
+  const row = { ...oldRows[0], ...dcRows[2] };
+  const page = await setup(t, { tnRows: dcRows, historicalRows: [row], tnResponses: dcResponses("10/26/2026") });
+  await changeToYesterday(page);
+  await page.getByRole("button", { name: "Verificar Washington D.C Night" }).click();
+  await tnStatus(page, "DC-NG").filter({ hasText: "Resultados distintos" }).waitFor();
+  assert.deepEqual(await tnValues(page, "DC-NG"), ["12", "00", "34", "012", "0034"]);
+});
+
+test("DC: RSS del canal recupera Night, conserva ceros y descarta Evening de otra fecha", async t => {
+  const xml = '<feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015">' +
+    '<yt:channelId>' + dcChannel.slice(2) + '</yt:channelId>' +
+    dcCases.slice(1).map(([, turn, prefix, id]) =>
+      '<entry><yt:channelId>' + dcChannel + '</yt:channelId><yt:videoId>' + id + '</yt:videoId>' +
+      '<title>' + prefix + (turn === "Night" ? " 10/27/2026" : " 10/26/2026") + '</title>' +
+      '<summary>DC3 (0) (1) (2)\nDC4 (0) (0) (3) (4)</summary></entry>').join("") + '</feed>';
+  const page = await setup(t, { tnRows: dcRows, tnResponses: { [tnRss]: xml } });
+  await page.getByRole("button", { name: "Copiar Washington D.C Night" }).click();
+  await tnStatus(page, "DC-NG").filter({ hasText: "Copiado" }).waitFor();
+  assert.match(await tnStatus(page, "DC-NG").getAttribute("title"), /RSS/);
+  assert.deepEqual((await tnValues(page, "DC-NG")).slice(-2), ["012", "0034"]);
+  await page.getByRole("button", { name: "Copiar Washington D.C Evening" }).click();
+  await tnStatus(page, "DC-EVEN").filter({ hasText: "Sin resultado" }).waitFor();
+  assert.deepEqual(await tnValues(page, "DC-EVEN"), ["", "", "", "", ""]);
 });

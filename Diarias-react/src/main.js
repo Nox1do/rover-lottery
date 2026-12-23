@@ -1,8 +1,8 @@
 import { createCentralAdapter } from "../../Mango-react/src/central.js";
 import { installNativeObserver } from "../../Mango-react/src/native.js";
 import { createSalvButtons } from "./salv-buttons.js";
-import { createTennesseeButtons } from "./tennessee-buttons.js";
-import { createTennesseeLookup } from "./tennessee-source.js";
+import { createVideoButtons } from "./tennessee-buttons.js";
+import { createVideoLookup } from "./tennessee-source.js";
 import { createTennesseeHistory } from "./tennessee-history.js";
 import { installTennesseeHistoricalFetch } from "./tennessee-history-fetch.js";
 import style from "./style.css";
@@ -13,10 +13,10 @@ const buttons = createSalvButtons(central, document, {
   request: GM_xmlhttpRequest,
   parseHtml: (html) => new DOMParser().parseFromString(html, "text/html"),
 });
-const tennessee = createTennesseeButtons(
+const tennessee = createVideoButtons(
   central,
   document,
-  createTennesseeLookup({
+  createVideoLookup({
     request: GM_xmlhttpRequest,
     parseDOM: (source, type) => new DOMParser().parseFromString(source, type),
   }),

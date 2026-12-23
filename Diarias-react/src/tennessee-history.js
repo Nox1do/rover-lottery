@@ -1,12 +1,12 @@
 import { FIELD_NAMES, equalFields, fields, normalizeLabel, parseDate, todayInZone,
   trimCode } from "../../Mango-react/src/helpers.js";
-import { TENNESSEE_DRAWS } from "./tennessee-source.js";
+import { VIDEO_DRAWS } from "./tennessee-source.js";
 
 const INTENT_MS = 5_000;
 const MAX_REQUESTS = 8;
 const SETTLE_MS = 100;
 const PAINT_GRACE_MS = 1_500;
-const knownCodes = new Set(TENNESSEE_DRAWS.flatMap((d) => d.codes));
+const knownCodes = new Set(VIDEO_DRAWS.flatMap((d) => d.codes));
 const loading = Object.freeze({ waiting: true, message: "Cargando Central…", title: "Esperando una carga verificable de la fecha seleccionada." });
 const idle = Object.freeze({ message: "Pulsa Buscar", title: "Todavía no hay una búsqueda de esta fecha." });
 const titles = {

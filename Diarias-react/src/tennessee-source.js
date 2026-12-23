@@ -1,3 +1,4 @@
+import { DC } from "./dc-source.js";
 import { parseDate } from "../../Mango-react/src/helpers.js";
 
 const ORIGIN = "https://www.youtube.com";
@@ -25,9 +26,19 @@ function drawingTitle(title) {
   return m && { turn: m[1].toLowerCase(), date: parseDate(m[2]) };
 }
 
-function sameDraw(title, date, turn) {
-  const parsed = drawingTitle(title);
-  return parsed?.date === date && parsed.turn === turn.toLowerCase();
+const TN = {
+  channel: CHANNEL, source: SOURCE, draws: TENNESSEE_DRAWS,
+  parseTitle: drawingTitle, parseResults: readResults, playlist: PLAYLIST,
+};
+
+export const VIDEO_DRAWS = [
+  ...TN.draws.map(draw => ({ ...draw, provider: TN, name: "Tennessee " + draw.turn })),
+  ...DC.draws.map(draw => ({ ...draw, provider: DC, name: "Washington D.C " + draw.turn })),
+];
+
+function sameDraw(provider, title, date, turn) {
+  const parsed = provider.parseTitle(title);
+  return parsed?.date === date && parsed.turn.toLowerCase() === turn.toLowerCase();
 }
 
 // YouTube mobile emits a quoted JS string containing JSON (\x7b\x22...).
@@ -95,7 +106,7 @@ function youtubeText(value) {
     (Array.isArray(value?.runs) ? value.runs.map((r) => r?.text ?? "").join("") : "");
 }
 
-function readVideos(data, playlist = false) {
+function readVideos(data, provider, playlist = false) {
   const pending = data ? [data] : [];
   const videos = [];
   const renderers = playlist
@@ -103,7 +114,7 @@ function readVideos(data, playlist = false) {
     : ["videoRenderer", "gridVideoRenderer", "compactVideoRenderer"];
   const insert = (id, title) => {
     const text = youtubeText(title);
-    if (VIDEO_ID.test(id ?? "") && drawingTitle(text))
+    if (VIDEO_ID.test(id ?? "") && provider.parseTitle(text))
       videos.push({ id, title: text });
   };
   while (pending.length) {
@@ -125,12 +136,12 @@ function readVideos(data, playlist = false) {
   return videos;
 }
 
-function readCatalogue(html) {
+function readCatalogue(html, provider) {
   const data = assignedObject(html, "ytInitialData");
   if (!data?.contents) return null;
   const owner = data.metadata?.channelMetadataRenderer?.externalId;
-  if (owner && owner !== CHANNEL) return null;
-  return readVideos(data.contents);
+  if (owner && owner !== provider.channel) return null;
+  return readVideos(data.contents, provider);
 }
 
 function readPlaylist(html) {
@@ -165,7 +176,7 @@ function readPlaylist(html) {
   if (!Array.isArray(tabs)) return null;
   const current = tabs.filter((entry) => entry?.tabRenderer?.selected === true);
   const scope = current.length === 1 ? current : tabs.length === 1 ? tabs : [];
-  return scope.length ? readVideos(scope.map((entry) => entry?.tabRenderer?.content), true) : null;
+  return scope.length ? readVideos(scope.map((entry) => entry?.tabRenderer?.content), TN, true) : null;
 }
 
 
@@ -184,17 +195,17 @@ function readResults(description) {
     : null;
 }
 
-function readWatch(html, videoId, date, turn, parseDOM) {
+function readWatch(html, videoId, date, turn, parseDOM, provider) {
   const details = assignedObject(html, "ytInitialPlayerResponse")?.videoDetails;
   if (!details) return undefined; // Page was unreadable, not an absent draw.
-  if (details.channelId !== CHANNEL || details.videoId !== videoId ||
-    !sameDraw(details.title, date, turn)) return null;
+  if (details.channelId !== provider.channel || details.videoId !== videoId ||
+    !sameDraw(provider, details.title, date, turn)) return null;
   const description = details.shortDescription?.trim() ||
     parseDOM(html, "text/html").querySelector('meta[name="description"]')?.getAttribute("content");
-  return readResults(description);
+  return provider.parseResults(description);
 }
 
-function readFeed(xml, parseDOM) {
+function readFeed(xml, parseDOM, channel) {
   const root = parseDOM(xml, "application/xml").documentElement;
   if (root?.namespaceURI !== ATOM || root.localName !== "feed") return null;
   const child = (el, ns, name) => {
@@ -202,9 +213,9 @@ function readFeed(xml, parseDOM) {
     return nodes.length === 1 ? nodes[0].textContent.trim() : null;
   };
   const channelId = child(root, YT_NS, "channelId");
-  if (channelId !== CHANNEL && channelId !== CHANNEL.slice(2)) return null;
+  if (channelId !== channel && channelId !== channel.slice(2)) return null;
   return [...root.children].filter(e => e.namespaceURI === ATOM && e.localName === "entry")
-    .filter(entry => child(entry, YT_NS, "channelId") === CHANNEL)
+    .filter(entry => child(entry, YT_NS, "channelId") === channel)
     .map(entry => ({
       id: child(entry, YT_NS, "videoId"), atomId: child(entry, ATOM, "id"),
       title: child(entry, ATOM, "title"),
@@ -220,7 +231,7 @@ function sameResource(original, final) {
   if (![ORIGIN, "https://m.youtube.com"].includes(final.origin) || final.username || final.password ||
       final.pathname !== original.pathname) return false;
   const key = { "/watch": "v", "/playlist": "list", "/feeds/videos.xml": "channel_id" }[original.pathname];
-  if (!key) return original.pathname === "/channel/" + CHANNEL + "/videos";
+  if (!key) return [TN, DC].some(p => original.pathname === "/channel/" + p.channel + "/videos");
   const values = final.searchParams.getAll(key);
   return values.length === 1 && values[0] === original.searchParams.get(key);
 }
@@ -250,7 +261,16 @@ function requestText(request, url, timeout = 15_000) {
   });
 }
 
-export function createTennesseeLookup({ request, parseDOM, now = Date.now }) {
+export function createTennesseeLookup(options) {
+  return createLookup(options, TN);
+}
+
+export function createVideoLookup(options) {
+  const sources = new Map([TN, DC].map(provider => [provider, createLookup(options, provider)]));
+  return (date, draw) => sources.get(draw.provider)(date, draw.turn);
+}
+
+function createLookup({ request, parseDOM, now = Date.now }, provider) {
   const pending = new Map(), positives = new Map(), videoRequests = new Map();
   let catalogue, playlist, rss;
   const get = (path, parameters, timeout) =>
@@ -263,15 +283,15 @@ export function createTennesseeLookup({ request, parseDOM, now = Date.now }) {
       return Array.isArray(items) ? { state: "ok", items } : { state: "unreadable", items: [] };
     } catch { return { state: "unreadable", items: [] }; }
   };
-  const list = () => catalogue ??= indexed(get("/channel/" + CHANNEL + "/videos", {
+  const list = () => catalogue ??= indexed(get("/channel/" + provider.channel + "/videos", {
     hl: "en", persist_hl: "1", _: now(),
-  }), readCatalogue);
+  }), html => readCatalogue(html, provider));
   const curated = () => playlist ??= indexed(get("/playlist", {
-    list: PLAYLIST, hl: "en", _: now(),
+    list: provider.playlist, hl: "en", _: now(),
   }, PLAYLIST_TIMEOUT), readPlaylist);
   const feed = () => rss ??= indexed(get("/feeds/videos.xml", {
-    channel_id: CHANNEL, t: now(),
-  }), xml => readFeed(xml, parseDOM));
+    channel_id: provider.channel, t: now(),
+  }), xml => readFeed(xml, parseDOM, provider.channel));
 
 
   function watch(id) {
@@ -282,12 +302,12 @@ export function createTennesseeLookup({ request, parseDOM, now = Date.now }) {
 
   async function pickCatalog({ items: videos, state }, date, turn) {
     const ids = new Set(videos
-      .filter((v) => sameDraw(v.title, date, turn)).map((v) => v.id));
+      .filter((v) => sameDraw(provider, v.title, date, turn)).map((v) => v.id));
     if (ids.size !== 1) return { ids, state, result: null };
     const [id] = ids;
     const body = await watch(id);
     let result;
-    try { if (body) result = readWatch(body, id, date, turn, parseDOM); } catch { /* unusable response */ }
+    try { if (body) result = readWatch(body, id, date, turn, parseDOM, provider); } catch { /* unusable response */ }
     return { ids, state, result, unreadWatch: body == null ? "unavailable" : result === undefined ? "unreadable" : null };
   }
 
@@ -296,33 +316,35 @@ export function createTennesseeLookup({ request, parseDOM, now = Date.now }) {
     // arrives. Keep only one watch request even if both nominate the same ID.
     const [main, extra] = await Promise.all([
       list().then((items) => pickCatalog(items, date, turn)),
-      curated().then((items) => pickCatalog(items, date, turn)),
+      provider.playlist
+        ? curated().then((items) => pickCatalog(items, date, turn))
+        : { ids: new Set(), state: "unavailable" },
     ]);
     if (main.ids.size > 1 || extra.ids.size > 1) return null;
     if (main.result && extra.result &&
       (main.result.pick3 !== extra.result.pick3 || main.result.pick4 !== extra.result.pick4))
-      return { conflict: true, source: SOURCE };
-    if (main.result) return { ...main.result, source: SOURCE, via: "video" };
-    if (extra.result) return { ...extra.result, source: SOURCE, via: "playlist" };
+      return { conflict: true, source: provider.source };
+    if (main.result) return { ...main.result, source: provider.source, via: "video" };
+    if (extra.result) return { ...extra.result, source: provider.source, via: "playlist" };
 
     const fallback = await feed();
     const states = [main.state, extra.state, fallback.state];
     if (!states.includes("ok"))
       return { issue: states.every(state => state === "unavailable") ? "unavailable" : "unreadable" };
-    const entries = fallback.items.filter((v) => sameDraw(v.title, date, turn));
+    const entries = fallback.items.filter((v) => sameDraw(provider, v.title, date, turn));
     const listed = new Set([...main.ids, ...(extra.ids.size === 1 ? extra.ids : [])]);
     if (listed.size && entries.some((v) => !listed.has(v.id))) return null;
     if (entries.length !== 1) {
       const issue = main.unreadWatch || extra.unreadWatch;
       return entries.length === 0 && issue ? { issue } : null;
     }
-    const result = readResults(entries[0].description);
-    return result ? { ...result, source: SOURCE, via: "RSS" } : null;
+    const result = provider.parseResults(entries[0].description);
+    return result ? { ...result, source: provider.source, via: "RSS" } : null;
   }
 
   return (date, turn) => {
     if (typeof date !== "string" || parseDate(date) !== date ||
-      !TENNESSEE_DRAWS.some((d) => d.turn === turn)) return Promise.resolve(null);
+      !provider.draws.some((d) => d.turn === turn)) return Promise.resolve(null);
     const key = date + "|" + turn, timestamp = now();
     for (const [id, entry] of positives)
       if (entry.expires <= timestamp) positives.delete(id);

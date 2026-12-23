@@ -18,7 +18,7 @@ npm test
 
 ## Variante privada de Tennessee
 
-El instalador local de prueba se genera como **Diarias-React-Tennessee-0.0.9-test.7.user.js**. Desactiva cualquier otra versión de Diarias React en Tampermonkey para no tener dos controles SALV. La copia de prueba no se autoactualiza. Para volver, desactívala y vuelve a activar 0.0.8.
+El instalador local de prueba se genera como **Diarias-React-Tennessee-0.0.9-test.8.user.js**. Desactiva cualquier otra versión de Diarias React en Tampermonkey para no tener dos controles SALV. La copia de prueba no se autoactualiza. Para volver, desactívala y vuelve a activar 0.0.8.
 
 En Central pulsa **Buscar** para confirmar fecha y servidor. **Copiar** aparece junto a los códigos de Tennessee Morning, Midday y Evening. Consulta los videos principales del canal oficial en YouTube y la playlist Cash 3 & Cash 4 Drawings en paralelo. Busca la fecha y turno en el título y lee los números en la descripción. Si el mismo video aparece en ambas listas lo consulta una sola vez; si dos videos oficiales muestran números distintos no llena. Usa RSS si ninguna lista aporta un resultado válido. Omite Wild Ball. Prellena Pick 3 y Pick 4; los premios derivados los calcula Central. Tú revisas y pulsas **Procesar** si corresponde. Sin consulta periódica ni sobrescritura de números distintos.
 
@@ -42,3 +42,7 @@ En la misma pestaña, el aviso de **SALV 11AM** o **SALV 9PM** vuelve a leer la 
 Tennessee sigue usando exclusivamente el YouTube oficial: pestaña de videos y playlist en paralelo; si faltan datos, el feed RSS del mismo canal. No consulta ni espera la página web de la lotería. Tras instalar o actualizar, Tampermonkey puede pedir acceso a `m.youtube.com`, que es el dominio al que YouTube redirige en Android.
 
 El lector reconoce el catálogo móvil, comprueba el canal y el video y conserva los ceros iniciales. Si YouTube no responde o el contenido no se puede leer, lo distingue de una búsqueda válida sin el resultado. El botón no procesa la fila.
+
+### Washington D.C. (test.8)
+
+Tras pulsar **Buscar**, usa **Copiar** junto a DC-MD (Midday), DC-EVEN (Evening) o DC-NG (Night). El script consulta los videos de [DC Lottery Draw](https://www.youtube.com/@dclotterydraw2581) y usa el RSS del mismo canal como respaldo. Verifica el canal, la fecha y el turno en inglés. Lee DC3 y DC4, conserva los ceros iniciales y omite DC5. La publicación sigue siendo manual. En fechas anteriores, **Verificar** solo compara los datos guardados con los del canal.

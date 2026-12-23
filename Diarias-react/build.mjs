@@ -1,13 +1,13 @@
 import { build } from "esbuild";
 import { readFile, writeFile } from "node:fs/promises";
 
-const version = "0.0.9-test.7";
-const output = "Diarias-React-Tennessee-0.0.9-test.7.user.js";
+const version = "0.0.9-test.8";
+const output = "Diarias-React-Tennessee-0.0.9-test.8.user.js";
 const header = `// ==UserScript==
 // @name         Diarias React (Tennessee · Prueba)
 // @namespace    https://github.com/Nox1do/rover-lottery/Diarias-react/tennessee-preview
 // @version      ${version}
-// @description  Prueba privada: SALV más Copiar para los tres sorteos de Tennessee, sin procesar.
+// @description  Prueba privada: SALV más Copiar para Tennessee y Washington D.C., sin procesar.
 // @match        https://central.roversport.net/*
 // @connect      tini.algorym.cloud
 // @connect      ilottery.loto.sv

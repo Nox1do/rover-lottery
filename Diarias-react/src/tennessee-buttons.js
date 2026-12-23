@@ -1,5 +1,5 @@
 import { FIELD_NAMES, equalFields, normalizeLabel } from "../../Mango-react/src/helpers.js";
-import { TENNESSEE_DRAWS } from "./tennessee-source.js";
+import { VIDEO_DRAWS } from "./tennessee-source.js";
 import { isTennesseePastDate } from "./tennessee-history.js";
 
 function youtubeIssue(result) {
@@ -9,46 +9,46 @@ function youtubeIssue(result) {
 }
 
 
-export function createTennesseeButtons(central, doc, lookup, history) {
+export function createVideoButtons(central, doc, lookup, history) {
   const controls = new Map(), pending = new Set(), feedback = new Map();
   const historicalPending = new Map(), historicalDiagnostics = new Map();
   const waitingClicks = new Map();
   let writeQueue = Promise.resolve();
 
-  function cancelWaiting(turn) {
-    const waiting = waitingClicks.get(turn);
+  function cancelWaiting(draw) {
+    const waiting = waitingClicks.get(draw);
     if (waiting) {
       clearTimeout(waiting.timer);
       clearTimeout(waiting.paintTimer);
       waiting.paintObserver?.disconnect();
     }
-    waitingClicks.delete(turn);
+    waitingClicks.delete(draw);
   }
 
   // Only an explicit historical click can start this one-shot wait. Never
   // transfer it to another Buscar, date, server, alias, or mounted row.
   function rememberClick(draw, row, generation) {
-    const turn = draw.turn, prior = waitingClicks.get(turn);
+    const prior = waitingClicks.get(draw);
     if (prior?.generation === generation && prior.el === row.el && prior.code === row.code) return;
-    cancelWaiting(turn);
+    cancelWaiting(draw);
     const waiting = { generation, code: row.code, el: row.el, until: Date.now() + 16_000 };
-    waitingClicks.set(turn, waiting);
+    waitingClicks.set(draw, waiting);
     waiting.timer = setTimeout(() => {
-      if (waitingClicks.get(turn) !== waiting) return;
-      cancelWaiting(turn);
+      if (waitingClicks.get(draw) !== waiting) return;
+      cancelWaiting(draw);
       if (history.generation() !== generation) return;
-      historicalDiagnostics.delete(turn);
+      historicalDiagnostics.delete(draw);
       show(draw, row.code, "Carga no confirmada", "No se verificó la fila a tiempo; vuelve a pulsar Buscar.", null, generation);
     }, 16_000);
   }
 
   function resumeIfReady(draw, row, generation, proof, diagnostic) {
-    const turn = draw.turn, waiting = waitingClicks.get(turn);
+    const waiting = waitingClicks.get(draw);
     if (!waiting) return;
     if (generation !== waiting.generation || waiting.code !== row?.code || waiting.el !== row?.el ||
-        (!proof && !diagnostic?.waiting)) return cancelWaiting(turn);
+        (!proof && !diagnostic?.waiting)) return cancelWaiting(draw);
     const stop = () => {
-      cancelWaiting(turn);
+      cancelWaiting(draw);
       show(draw, row.code, "Revisa la fila", "No se confirmó la fila solicitada; vuelve a verificarla.", proof, generation);
     };
     if (Date.now() >= waiting.until || (waiting.paintUntil && Date.now() >= waiting.paintUntil) ||
@@ -72,12 +72,12 @@ export function createTennesseeButtons(central, doc, lookup, history) {
     waiting.scheduled = true;
     queueMicrotask(() => {
       waiting.scheduled = false;
-      if (waitingClicks.get(turn) !== waiting) return;
+      if (waitingClicks.get(draw) !== waiting) return;
       const current = select(draw, central.rows());
       if (!current || current.code !== waiting.code || current.el !== waiting.el || history.generation() !== generation)
-        return cancelWaiting(turn);
+        return cancelWaiting(draw);
       if (history.snapshot() !== proof) return sync();
-      cancelWaiting(turn);
+      cancelWaiting(draw);
       void verifyHistorical(draw, current); // rechecks the proof before and after the lookup
     });
   }
@@ -87,13 +87,13 @@ export function createTennesseeButtons(central, doc, lookup, history) {
       ? allRows.filter((row) => draw.codes.includes(row.code))
       : draw.codes.map((code) => central.find(code)).filter(Boolean);
     return rows.length === 1 &&
-      normalizeLabel(rows[0].name) === normalizeLabel("Tennessee " + draw.turn)
+      normalizeLabel(rows[0].name) === normalizeLabel(draw.name)
       ? rows[0] : null;
   }
 
   function show(draw, code, message, source = "", historicalProof = null, historicalGen = null) {
     const view = historicalGen ? history.view() : central.view();
-    feedback.set(draw.turn, { code, message, source, date: view.selectedDate, server: view.server,
+    feedback.set(draw, { code, message, source, date: view.selectedDate, server: view.server,
       historicalProof, historicalGen });
     sync();
   }
@@ -105,24 +105,24 @@ export function createTennesseeButtons(central, doc, lookup, history) {
   async function verifyHistorical(draw, row) {
     const { code, el } = row, view = history.view();
     const generation = history.generation(view), snap = history.snapshot(view);
-    historicalDiagnostics.set(draw.turn, { code, el, form: view.form, date: view.selectedDate, server: view.server });
+    historicalDiagnostics.set(draw, { code, el, form: view.form, date: view.selectedDate, server: view.server });
     if (!snap || !generation) {
       // Derive the message on each render; never keep an idle prompt after a
       // real Buscar begins or after a different date/form replaces this one.
       if (generation && history.diagnostic(view)?.waiting) rememberClick(draw, row, generation);
-      else cancelWaiting(draw.turn);
-      feedback.delete(draw.turn);
+      else cancelWaiting(draw);
+      feedback.delete(draw);
       sync();
       return;
     }
     if (history.paintWait(snap, row) && !historyRowMatches(snap, row)) {
       rememberClick(draw, row, generation);
-      feedback.delete(draw.turn);
+      feedback.delete(draw);
       sync();
       return;
     }
-    cancelWaiting(draw.turn);
-    if (historicalPending.get(draw.turn) === generation) return;
+    cancelWaiting(draw);
+    if (historicalPending.get(draw) === generation) return;
     const check = () => {
       if (history.generation() !== generation) throw new Error("context_changed");
       const latest = select(draw, central.rows());
@@ -134,13 +134,13 @@ export function createTennesseeButtons(central, doc, lookup, history) {
       if (history.generation() === generation && history.snapshot() === snap)
         show(draw, code, message, title, snap, generation);
     };
-    historicalPending.set(draw.turn, generation);
+    historicalPending.set(draw, generation);
     try {
       const saved = check();
       const complete = ({ pick3, pick4 }) => /^\d{3}$/.test(pick3) && /^\d{4}$/.test(pick4);
       if (!complete(saved)) return report("Sin números guardados", "El histórico solo verifica una pareja de Picks completa");
       report("Buscando en YouTube…");
-      const result = await lookup(generation.date, draw.turn);
+      const result = await lookup(generation.date, draw);
       const current = check();
       if (result?.conflict)
         return report("Resultados distintos", "Los videos oficiales no coinciden; no se cambió la fila");
@@ -154,13 +154,13 @@ export function createTennesseeButtons(central, doc, lookup, history) {
     } catch (error) {
       if (error.message !== "context_changed") report("Revisa la fila", "Los campos de la fila no coinciden con la respuesta cargada.");
     } finally {
-      if (historicalPending.get(draw.turn) === generation) historicalPending.delete(draw.turn);
+      if (historicalPending.get(draw) === generation) historicalPending.delete(draw);
       sync();
     }
   }
 
   async function copy(draw) {
-    if (pending.has(draw.turn)) return;
+    if (pending.has(draw)) return;
     const row = select(draw, central.rows());
     if (!row) return;
     if (isTennesseePastDate(history.view().selectedDate))
@@ -181,11 +181,11 @@ export function createTennesseeButtons(central, doc, lookup, history) {
       return current;
     };
 
-    pending.add(draw.turn);
+    pending.add(draw);
     try {
       check();
       show(draw, code, "Buscando…");
-      const result = await lookup(snap.date, draw.turn);
+      const result = await lookup(snap.date, draw);
       const current = check();
       if (result?.conflict)
         return show(draw, code, "Resultados distintos", "Los videos oficiales no coinciden; revisa antes de procesar");
@@ -215,7 +215,7 @@ export function createTennesseeButtons(central, doc, lookup, history) {
     } catch (error) {
       show(draw, code, error.message === "context_changed" ? "Pulsa Buscar" : "Revisa la fila");
     } finally {
-      pending.delete(draw.turn);
+      pending.delete(draw);
       sync();
     }
   }
@@ -227,19 +227,18 @@ export function createTennesseeButtons(central, doc, lookup, history) {
     const historicalGen = historicalMode ? history.generation(view) : null;
     const historicalProof = historicalMode ? history.snapshot(view) : null;
     const diagnostic = historicalMode ? history.diagnostic(view) : null;
-    for (const draw of TENNESSEE_DRAWS) {
-      const { turn } = draw;
+    for (const draw of VIDEO_DRAWS) {
       const row = view.active ? select(draw) : null;
       const badge = row && [...row.el.querySelectorAll('[data-slot="badge"]')]
         .find((node) => node.textContent.trim() === row.code);
       if (historicalProof && row) history.notePaint(historicalProof, row);
       resumeIfReady(draw, row, historicalGen, historicalProof, diagnostic);
-      let ui = controls.get(turn);
+      let ui = controls.get(draw);
       if (!badge?.parentElement) {
         ui?.host?.removeAttribute("data-diarias-tn-lottery");
         ui?.container.remove();
-        controls.delete(turn);
-        if (!view.active) feedback.delete(turn);
+        controls.delete(draw);
+        if (!view.active) feedback.delete(draw);
         continue;
       }
       if (!ui) {
@@ -248,7 +247,7 @@ export function createTennesseeButtons(central, doc, lookup, history) {
         const button = doc.createElement("button");
         button.type = "button";
         button.textContent = "Copiar";
-        button.setAttribute("aria-label", "Copiar Tennessee " + turn);
+        button.setAttribute("aria-label", "Copiar " + draw.name);
         button.title = "Prellena Pick 3 y Pick 4; no procesa";
         button.addEventListener("click", (event) => {
           if (!event.isTrusted && isTennesseePastDate(history.view().selectedDate)) return;
@@ -258,7 +257,7 @@ export function createTennesseeButtons(central, doc, lookup, history) {
         status.setAttribute("role", "status");
         container.append(button, status);
         ui = { container, button, status, host: null };
-        controls.set(turn, ui);
+        controls.set(draw, ui);
       }
       const host = badge.parentElement;
       if (ui.host !== host) {
@@ -272,18 +271,18 @@ export function createTennesseeButtons(central, doc, lookup, history) {
         ? "Compara los Picks guardados sin modificarlos"
         : "Prellena Pick 3 y Pick 4; no procesa";
       if (ui.button.textContent !== action) ui.button.textContent = action;
-      const label = action + " Tennessee " + turn;
+      const label = action + " " + draw.name;
       if (ui.button.getAttribute("aria-label") !== label) ui.button.setAttribute("aria-label", label);
       if (ui.button.title !== titleAction) ui.button.title = titleAction;
-      const waiting = waitingClicks.has(turn);
-      const loading = waiting || pending.has(turn) || (historicalGen && historicalPending.get(turn) === historicalGen);
+      const waiting = waitingClicks.has(draw);
+      const loading = waiting || pending.has(draw) || (historicalGen && historicalPending.get(draw) === historicalGen);
       const canWait = historicalMode && historicalGen && diagnostic?.waiting;
       const disabled = loading || row.processed === null || (view.busy && !canWait) || view.dialog ||
         (historicalMode ? view.server !== "PRINCIPAL" : view.readOnly);
       if (ui.button.disabled !== disabled) ui.button.disabled = disabled;
       const busy = String(loading);
       if (ui.button.getAttribute("aria-busy") !== busy) ui.button.setAttribute("aria-busy", busy);
-      const last = feedback.get(turn);
+      const last = feedback.get(draw);
       let state = last?.code === row.code && last.date === view.selectedDate && last.server === view.server &&
         (!last.historicalProof || last.historicalProof === historicalProof) &&
         (!last.historicalGen || last.historicalGen === historicalGen)
@@ -292,10 +291,10 @@ export function createTennesseeButtons(central, doc, lookup, history) {
         try { history.readRow(state.historicalProof, row); }
         catch { state = null; }
       }
-      const watched = historicalDiagnostics.get(turn);
+      const watched = historicalDiagnostics.get(draw);
       const sameWatch = watched?.code === row.code && watched.el === row.el && watched.form === view.form &&
         watched.date === view.selectedDate && watched.server === view.server;
-      if (watched && !sameWatch) historicalDiagnostics.delete(turn);
+      if (watched && !sameWatch) historicalDiagnostics.delete(draw);
       const stage = sameWatch ? diagnostic : null;
       const message = historicalMode && view.server !== "PRINCIPAL"
         ? "Solo PRINCIPAL" : stage?.message ?? (waiting ? "Esperando la fila…" : null) ?? state?.message ?? (row.processed ? "Procesada" : "");
